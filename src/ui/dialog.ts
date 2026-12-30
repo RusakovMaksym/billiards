@@ -34,7 +34,7 @@ export function mountDialog(scrim: HTMLElement, dismiss: () => void): () => void
   scrim.addEventListener('pointerdown', pointer);
   dialogs.add(close);
   document.body.append(scrim);
-  (card.querySelector<HTMLElement>('input') ?? focusable()[0] ?? card).focus();
+  (card.querySelector<HTMLElement>('input') ?? focusable()[0] ?? card).focus({ preventScroll: true });
   return close;
 }
 

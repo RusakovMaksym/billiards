@@ -6,7 +6,7 @@ import type { TableGeometry } from '../core/table';
 import type { PotAnim } from '../render/renderer3d';
 import { sfx } from '../audio/sound';
 
-/** Something hit something hard enough to show: used for flashes, shake and hit-stop. */
+/** Something hit something hard enough to show: used for flashes and dust. */
 export interface Impact { kind: 'ball' | 'cushion' | 'pot'; x: number; y: number; speed: number }
 
 export interface AnimatorOptions {
@@ -21,8 +21,6 @@ export class ShotAnimator {
   pots: PotAnim[] = [];
   private acc = 0;
   private events: SimEvent[] = [];
-  private freezeUntil = 0;
-  private firstContact = true;
   private speed: number;
   private sound: boolean;
 
@@ -44,8 +42,6 @@ export class ShotAnimator {
       this.started = true;
       if (this.sound) sfx.strike(this.power);
     }
-    // Hit-stop: hold the frame for a moment after a big contact so it lands.
-    if (now < this.freezeUntil) return false;
     this.acc += Math.min(dtSeconds, 0.1) * this.speed;
     let guard = 0;
     while (this.acc >= DT && guard++ < 400) {
@@ -60,10 +56,6 @@ export class ShotAnimator {
           const a = balls[e.a], b = balls[e.b];
           if (this.sound) sfx.ball(e.speed, pan((a.x + b.x) / 2));
           this.opts.onImpact?.({ kind: 'ball', x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, speed: e.speed });
-          if (this.firstContact && e.speed > 1800 && this.speed >= 1) {
-            this.freezeUntil = now + Math.min(90, 30 + e.speed / 80);
-          }
-          this.firstContact = false;
         } else if (e.type === 'cushion') {
           const b = balls[e.id];
           if (this.sound) sfx.cushion(e.speed, pan(b.x));
@@ -76,7 +68,6 @@ export class ShotAnimator {
           this.opts.onImpact?.({ kind: 'pot', x: pk.hx, y: pk.hy, speed: e.speed });
         }
       }
-      if (now < this.freezeUntil) break;
       if (this.world.balls.every((b) => !b.on || (b.vx === 0 && b.vy === 0))) {
         this.done = true;
         if (this.sound) sfx.roll(0);
@@ -118,13 +109,13 @@ export class Orientations {
     if (w < 1e-6) return;
     const r = rot(wx / w, wy / w, wz / w, w * dt);
     const m = this.get(b.id);
-    const out = new Array(9);
-    for (let i = 0; i < 3; i++) {
-      for (let j = 0; j < 3; j++) {
-        out[i * 3 + j] = r[i * 3] * m[j] + r[i * 3 + 1] * m[3 + j] + r[i * 3 + 2] * m[6 + j];
-      }
+    // In place: this runs 500 times a second for every ball, so it must not feed the garbage collector.
+    for (let j = 0; j < 3; j++) {
+      const p = m[j], q = m[3 + j], s = m[6 + j];
+      m[j] = r[0] * p + r[1] * q + r[2] * s;
+      m[3 + j] = r[3] * p + r[4] * q + r[5] * s;
+      m[6 + j] = r[6] * p + r[7] * q + r[8] * s;
     }
-    this.m.set(b.id, out);
   }
 }
 

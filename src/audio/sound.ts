@@ -233,10 +233,6 @@ function tone(freq: number, gain: number, decay: number, delay = 0, type: Oscill
   o.stop(t + decay + 0.02);
 }
 
-function buzz(ms: number) {
-  try { navigator.vibrate?.(ms); } catch { /* not supported */ }
-}
-
 let lastClack = 0;
 
 export const sfx = {
@@ -251,7 +247,6 @@ export const sfx = {
     // Hard hits ring brighter and slightly higher; feathered touches are dull kisses.
     if (v < 0.08) play('kiss', { gain: 0.15 + loud * 0.6, pan, rate: 0.95 + v, lowpass: 3800 });
     else play('clack', { gain: 0.25 + loud * 0.85, pan, rate: 0.96 + v * 0.1, lowpass: 5000 + v * 9000 });
-    if (v > 0.6) buzz(10);
   },
   cushion(speed: number, pan = 0) {
     const v = Math.min(1, speed / 3200);
@@ -263,14 +258,12 @@ export const sfx = {
     // A knock on the leather as it goes in, then the landing a beat later.
     play('jaw', { gain: 0.2 + v * 0.45, pan, rate: 0.95 + v * 0.1 });
     play('drop', { gain: 0.65, pan, delay: 0.09 + (1 - v) * 0.05, rate: 0.95 + Math.random() * 0.1, reverb: 0.5 });
-    buzz(18);
   },
   strike(power: number) {
     const p = Math.min(1, Math.max(0, power));
     // Soft shots: a gentle tock. Power shots: brighter and with weight underneath.
     play('tip', { gain: 0.3 + Math.pow(p, 0.7) * 0.75, rate: 0.9 + p * 0.25, lowpass: 2500 + p * 7000 });
     if (p > 0.5) play('cushion', { gain: (p - 0.5) * 0.9, rate: 0.8, reverb: 0.3 });
-    buzz(Math.round(6 + p * 30));
   },
   /** Total rolling speed of everything on the table (mm/s). */
   roll(total: number) {

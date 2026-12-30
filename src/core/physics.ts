@@ -6,7 +6,8 @@
 // together; once they cancel the ball rolls. Side spin is a separate scalar that only acts at
 // cushions. Units: mm, seconds.
 
-import type { BallKind, TableGeometry } from './table';
+import type { BallKind, Segment, TableGeometry } from './table';
+import { sweepPoint, sweepSegment } from './sweep';
 
 export interface Ball {
   id: number;
@@ -120,11 +121,12 @@ export function step(world: World, out?: SimEvent[]): void {
       const d = SIDE_DECAY * DT;
       b.side = Math.abs(b.side) <= d ? 0 : b.side - (b.side > 0 ? d : -d);
     }
-    b.x += b.vx * DT;
-    b.y += b.vy * DT;
   }
 
-  // Ball to ball.
+  travel(world, out);
+
+  // Ball to ball: anything still overlapping, as in a packed rack where more happens in one step
+  // than `travel` will follow.
   const minD = 2 * R;
   const minD2 = minD * minD;
   for (let i = 0; i < n; i++) {
@@ -144,19 +146,11 @@ export function step(world: World, out?: SimEvent[]): void {
       a.x -= nx * push; a.y -= ny * push;
       b.x += nx * push; b.y += ny * push;
       if (rel <= 0) continue;
-      const jImp = ((1 + BALL_E) / 2) * rel;
-      a.vx -= jImp * nx; a.vy -= jImp * ny;
-      b.vx += jImp * nx; b.vy += jImp * ny;
-      if (world.record.firstHit === null) {
-        if (a.id === 0) world.record.firstHit = b.id;
-        else if (b.id === 0) world.record.firstHit = a.id;
-      }
-      out?.push({ type: 'ball', a: a.id, b: b.id, speed: rel });
+      collide(world, a, b, nx, ny, rel, out);
     }
   }
 
   // Cushions and jaws.
-  const e = table.tuning.cushionBounce;
   for (let i = 0; i < n; i++) {
     const b = balls[i];
     if (!b.on) continue;
@@ -172,18 +166,7 @@ export function step(world: World, out?: SimEvent[]): void {
       const d = Math.sqrt(d2);
       const nx = dx / d, ny = dy / d;
       b.x = qx + nx * R; b.y = qy + ny * R;
-      const vn = b.vx * nx + b.vy * ny;
-      if (vn >= 0) continue;
-      // Tangent direction is (ny, -nx). Side spin throws the ball along it.
-      let vt = b.vx * ny - b.vy * nx;
-      const grip = Math.min(1, -vn / 900 + 0.35);
-      vt = vt * 0.96 + b.side * 0.28 * grip;
-      const vnOut = -vn * e;
-      b.vx = nx * vnOut + ny * vt;
-      b.vy = ny * vnOut - nx * vt;
-      b.side *= 0.5;
-      b.sx *= 0.3; b.sy *= 0.3;
-      out?.push({ type: 'cushion', id: b.id, speed: -vn });
+      bounce(world, b, nx, ny, out);
     }
   }
 
@@ -221,6 +204,101 @@ export function step(world: World, out?: SimEvent[]): void {
   }
 
   world.time += DT;
+}
+
+/** Contacts followed exactly within one step; a break in a tight rack has the most. */
+const MAX_CONTACTS = 48;
+
+/**
+ * Move every ball through one step, stopping at each contact on the way. A hard shot covers 14 mm in
+ * a step: checking only where it ends would skip thin contacts and bend the others by degrees.
+ */
+function travel(world: World, out?: SimEvent[]) {
+  const { balls, table } = world;
+  const R = table.R, n = balls.length;
+  let left = DT;
+  for (let k = 0; k < MAX_CONTACTS && left > 0; k++) {
+    let first = left, a = -1, b = -1;
+    let seg: Segment | null = null;
+    for (let i = 0; i < n; i++) {
+      const p = balls[i];
+      if (!p.on) continue;
+      const moving = p.vx !== 0 || p.vy !== 0;
+      for (let j = i + 1; j < n; j++) {
+        const q = balls[j];
+        if (!q.on || (!moving && q.vx === 0 && q.vy === 0)) continue;
+        const wx = p.vx - q.vx, wy = p.vy - q.vy;
+        const fx = p.x - q.x, fy = p.y - q.y;
+        if (fx * wx + fy * wy >= 0) continue;
+        const w = Math.sqrt(wx * wx + wy * wy);
+        const reach = 2 * R + w * left;
+        if (fx * fx + fy * fy > reach * reach) continue;
+        const d = sweepPoint(fx, fy, wx / w, wy / w, 2 * R);
+        if (d !== null && d / w < first) { first = d / w; a = i; b = j; seg = null; }
+      }
+      if (!moving) continue;
+      const v = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
+      const near = R + v * left;
+      if (p.x > near && p.y > near && p.x < table.L - near && p.y < table.W - near) continue;
+      for (const s of table.segments) {
+        const d = sweepSegment(p.x, p.y, p.vx / v, p.vy / v, R, s.ax, s.ay, s.bx, s.by);
+        if (d !== null && d / v < first) { first = d / v; a = i; b = -1; seg = s; }
+      }
+    }
+    for (const p of balls) if (p.on) { p.x += p.vx * first; p.y += p.vy * first; }
+    left -= first;
+    if (a < 0) return;
+    const p = balls[a];
+    if (seg) {
+      const [nx, ny] = away(p, seg);
+      bounce(world, p, nx, ny, out);
+    } else {
+      const q = balls[b];
+      const dx = q.x - p.x, dy = q.y - p.y, d = Math.sqrt(dx * dx + dy * dy);
+      const nx = dx / d, ny = dy / d;
+      collide(world, p, q, nx, ny, (p.vx - q.vx) * nx + (p.vy - q.vy) * ny, out);
+    }
+  }
+  for (const p of balls) if (p.on) { p.x += p.vx * left; p.y += p.vy * left; }
+}
+
+/** Unit vector from the nearest point of a segment to the ball. */
+function away(b: Ball, s: Segment): [number, number] {
+  const ex = s.bx - s.ax, ey = s.by - s.ay;
+  let t = ((b.x - s.ax) * ex + (b.y - s.ay) * ey) / (ex * ex + ey * ey);
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  const dx = b.x - (s.ax + ex * t), dy = b.y - (s.ay + ey * t);
+  const d = Math.sqrt(dx * dx + dy * dy) || 1;
+  return [dx / d, dy / d];
+}
+
+/** Two balls meet along the unit vector (nx, ny) from a to b, closing at `rel`. */
+function collide(world: World, a: Ball, b: Ball, nx: number, ny: number, rel: number, out?: SimEvent[]) {
+  if (rel <= 0) return;
+  const jImp = ((1 + BALL_E) / 2) * rel;
+  a.vx -= jImp * nx; a.vy -= jImp * ny;
+  b.vx += jImp * nx; b.vy += jImp * ny;
+  if (world.record.firstHit === null) {
+    if (a.id === 0) world.record.firstHit = b.id;
+    else if (b.id === 0) world.record.firstHit = a.id;
+  }
+  out?.push({ type: 'ball', a: a.id, b: b.id, speed: rel });
+}
+
+/** A ball meets a cushion whose unit normal towards the ball is (nx, ny). */
+function bounce(world: World, b: Ball, nx: number, ny: number, out?: SimEvent[]) {
+  const vn = b.vx * nx + b.vy * ny;
+  if (vn >= 0) return;
+  // Tangent direction is (ny, -nx). Side spin throws the ball along it.
+  let vt = b.vx * ny - b.vy * nx;
+  const grip = Math.min(1, -vn / 900 + 0.35);
+  vt = vt * 0.96 + b.side * 0.28 * grip;
+  const vnOut = -vn * world.table.tuning.cushionBounce;
+  b.vx = nx * vnOut + ny * vt;
+  b.vy = ny * vnOut - nx * vt;
+  b.side *= 0.5;
+  b.sx *= 0.3; b.sy *= 0.3;
+  out?.push({ type: 'cushion', id: b.id, speed: -vn });
 }
 
 function pot(world: World, b: Ball, pocket: number, out?: SimEvent[]) {

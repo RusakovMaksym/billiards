@@ -13,6 +13,7 @@ export interface Prefs {
   seenHowTo: boolean;
   lastBot: string;
   lastSettings: MatchSettings;
+  look: number;
 }
 
 const KEY = 'baize.prefs.v1';
@@ -29,7 +30,8 @@ function defaults(): Prefs {
     leftHanded: false,
     seenHowTo: false,
     lastBot: 'medium',
-    lastSettings: DEFAULT_SETTINGS,
+    lastSettings: { ...DEFAULT_SETTINGS, game: 'pool8', tableTheme: 'championship' },
+    look: 3,
   };
 }
 
@@ -56,7 +58,10 @@ export function prefs(): Prefs {
         seenHowTo: typeof p.seenHowTo === 'boolean' ? p.seenHowTo : d.seenHowTo,
         lastBot: typeof p.lastBot === 'string' && ['easy', 'medium', 'hard'].includes(p.lastBot) ? p.lastBot : d.lastBot,
         lastSettings: normalizeSettings(p.lastSettings),
+        look: 3,
       };
+      // Earlier versions had blue, then graphite pool tables by default. The default is green now.
+      if (p.look !== 3 && cache.lastSettings.game === 'pool8' && ['tournament', 'slate'].includes(cache.lastSettings.tableTheme)) cache.lastSettings.tableTheme = 'championship';
       return cache;
     }
   } catch { /* storage blocked or corrupt */ }
@@ -70,10 +75,10 @@ export function savePrefs(patch: Partial<Prefs>) {
 }
 
 export function displayName(): string {
-  return prefs().profile.name.trim() || 'Guest';
+  return prefs().profile.name.trim() || 'Гость';
 }
 
 export function profileForWire(): Profile {
   const p = prefs().profile;
-  return { ...p, name: p.name.trim() || 'Guest' };
+  return { ...p, name: p.name.trim() || 'Гость' };
 }

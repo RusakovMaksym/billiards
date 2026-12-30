@@ -19,6 +19,7 @@ export function normalizeSettings(value: unknown, fallback: MatchSettings = DEFA
     bestOf: pick(s.bestOf, [1, 3, 5, 7], fallback.bestOf),
     shotClock: pick(s.shotClock, [0, 20, 30, 60], fallback.shotClock),
     aimGuide: pick(s.aimGuide, ['full', 'ghost', 'line', 'off'] as const, fallback.aimGuide),
+    fineAim: flag(s.fineAim, fallback.fineAim),
     freeBall: flag(s.freeBall, fallback.freeBall),
     playAgain: flag(s.playAgain, fallback.playAgain),
     tableTheme: pick(s.tableTheme, TABLE_THEMES.map((t) => t.id), fallback.tableTheme),

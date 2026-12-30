@@ -3,8 +3,10 @@
 
 import type { MatchState } from '../core/rules';
 import type { Member } from '../net/protocol';
+import { raceTo } from '../core/ru';
 
-export const SITE_URL = 'https://baize-club.vercel.app';
+/** Wherever this copy is hosted, without the table code. */
+export const siteUrl = () => location.origin + location.pathname;
 export const REPO_URL = 'https://github.com/AtharvaLakhe/baize-club';
 
 export async function makeShareCard(match: MatchState, players: [Member | undefined, Member | undefined]): Promise<Blob | null> {
@@ -30,11 +32,11 @@ export async function makeShareCard(match: MatchState, players: [Member | undefi
   ctx.fillStyle = '#c9a55c';
   ctx.font = '600 28px Inter, sans-serif';
   ctx.textAlign = 'right';
-  const fmt = match.settings.bestOf > 1 ? `Best of ${match.settings.bestOf}` : 'Single frame';
-  ctx.fillText(match.settings.game === 'pool8' ? `${fmt}, 8-ball pool` : `${fmt}, ${match.settings.reds} reds`, 1140, 108);
+  const fmt = raceTo(match.settings.bestOf);
+  ctx.fillText(match.settings.game === 'pool8' ? `${fmt}, пул-восьмёрка` : `${fmt}, красных: ${match.settings.reds}`, 1140, 108);
 
   const winner = match.winner ?? 0;
-  const names = players.map((p, i) => p?.name ?? `Player ${i + 1}`);
+  const names = players.map((p, i) => p?.name ?? `Игрок ${i + 1}`);
   const faces = players.map((p) => p?.avatar ?? '🎱');
   ctx.textAlign = 'center';
   for (const seat of [0, 1] as const) {
@@ -51,16 +53,16 @@ export async function makeShareCard(match: MatchState, players: [Member | undefi
   }
   ctx.font = '700 64px Inter, sans-serif';
   ctx.fillStyle = 'rgba(239,230,210,0.6)';
-  ctx.fillText('frames', 600, 420);
+  ctx.fillText('партии', 600, 420);
 
   const hb = Math.max(match.stats[0].highBreak, match.stats[1].highBreak);
   const hbSeat = match.stats[0].highBreak >= match.stats[1].highBreak ? 0 : 1;
   ctx.fillStyle = '#efe6d2';
   ctx.font = '500 30px Inter, sans-serif';
-  ctx.fillText(match.settings.game === 'pool8' ? `${names[winner]} wins at 8-ball.` : `${names[winner]} wins. Highest break ${hb} by ${names[hbSeat]}.`, 600, 535);
+  ctx.fillText(match.settings.game === 'pool8' ? `Победа в восьмёрке: ${names[winner]}` : `Победа: ${names[winner]}. Лучшая серия ${hb}: ${names[hbSeat]}`, 600, 535);
   ctx.fillStyle = '#c9a55c';
   ctx.font = '600 26px Inter, sans-serif';
-  ctx.fillText(`Play your friends at baize-club.vercel.app  ·  github.com/AtharvaLakhe/baize-club`, 600, 580);
+  ctx.fillText(`${siteUrl().replace(/^https?:\/\//, '')}  ·  автор игры: github.com/AtharvaLakhe`, 600, 580);
 
   return new Promise((resolve) => c.toBlob((b) => resolve(b), 'image/png'));
 }
@@ -69,7 +71,7 @@ export async function shareResult(match: MatchState, players: [Member | undefine
   const blob = await makeShareCard(match, players);
   if (!blob) return;
   const file = new File([blob], 'obsidian-result.png', { type: 'image/png' });
-  const text = `${match.settings.game === 'pool8' ? '8-ball pool' : 'Snooker'} at Obsidian: ${players[0]?.name ?? 'P1'} ${match.frames[0]}-${match.frames[1]} ${players[1]?.name ?? 'P2'}. Play your friends: ${SITE_URL}`;
+  const text = `${match.settings.game === 'pool8' ? 'Пул-восьмёрка' : 'Снукер'} в Obsidian: ${players[0]?.name ?? 'P1'} ${match.frames[0]}-${match.frames[1]} ${players[1]?.name ?? 'P2'}. Сыграть с друзьями: ${siteUrl()}`;
   const nav = navigator as Navigator & { canShare?: (d: unknown) => boolean };
   if (nav.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file], text, title: 'Obsidian' }); return; } catch { /* cancelled */ }

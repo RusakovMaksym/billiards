@@ -23,10 +23,16 @@ export const BASE_BALL_RADIUS = 26.25;
 export const BAULK_X = 737;
 export const D_RADIUS = 292;
 
-/** A 9-foot pool table: 100 x 50 inch bed, 2 1/4 inch balls. */
-export const POOL_LENGTH = 2540;
-export const POOL_WIDTH = 1270;
+/** A 7-foot pool table with full-size 2 1/4 inch balls: they look bigger, which is what a phone needs. */
+export const POOL_LENGTH = 1981;
+export const POOL_WIDTH = 991;
 export const POOL_BALL_RADIUS = 28.575;
+
+/** From the cushion nose to the outer edge of the table, and the part of it that is cushion. */
+export const RAIL = 109;
+export const CUSHION = 40;
+/** The metal rim round each pocket. It ends flush with the outer edge of the rail. */
+export const RIM = 4;
 
 /** Physical knobs that "mutators" in the lobby can change. */
 export interface TableTuning {
@@ -79,9 +85,9 @@ export function buildTable(tuning: TableTuning = DEFAULT_TUNING, game: Game = 's
   const R = baseR * tuning.ballScale;
   // Distance from the corner where each cushion ends. Mouth width = c * sqrt(2).
   // Pool pockets are far more generous than snooker's.
-  const c = (pool ? 86 : 64) * tuning.pocketScale;
+  const c = (pool ? 76 : 64) * tuning.pocketScale;
   // Half the middle pocket mouth.
-  const m = (pool ? 68 : 48) * tuning.pocketScale;
+  const m = (pool ? 59 : 48) * tuning.pocketScale;
   const jaw = 2.6 * baseR;
   const s2 = Math.SQRT1_2;
 
@@ -109,22 +115,25 @@ export function buildTable(tuning: TableTuning = DEFAULT_TUNING, game: Game = 's
     seg(ax, ay, ax + ox * jaw, ay + oy * jaw);
     seg(bx, by, bx + ox * jaw, by + oy * jaw);
     const mx = (ax + bx) / 2, my = (ay + by) / 2;
-    // The hole is a circle just outside the corner that passes through both jaw noses.
-    const hx = cx + sx * 7, hy = cy + sy * 7;
+    // The hole is set back into the rail, behind the mouth, and never reaches past the outer edge.
+    const hr = c * 0.8, back = Math.min(c * 0.38, RAIL - RIM - hr);
+    const hx = cx + sx * back, hy = cy + sy * back;
     pockets.push({
-      mx, my, nx: ox, ny: oy, half: (c * Math.SQRT2) / 2, drop: R * 0.55,
-      hx, hy, hr: Math.sqrt((ax - hx) * (ax - hx) + (ay - hy) * (ay - hy)),
+      mx, my, nx: ox, ny: oy, half: (c * Math.SQRT2) / 2,
+      drop: Math.max(R * 0.55, (c / 2 + back) * Math.SQRT2 - hr + R * 0.5),
+      hx, hy, hr,
     });
   }
-  // Middle pocket jaws flare slightly outwards.
+  // Middle pockets sit wholly inside the rail; their jaws narrow from the mouth down to the hole.
+  const mr = Math.min(m * 0.79, (RAIL - RIM) / 2), mb = mr;
   for (const [y, sy] of [[0, -1], [W, 1]] as const) {
-    const flare = 0.22;
+    const flare = -(m - mr - 2) / CUSHION;
     const n = Math.sqrt(flare * flare + 1);
     seg(L / 2 - m, y, L / 2 - m - (flare / n) * jaw, y + (sy / n) * jaw);
     seg(L / 2 + m, y, L / 2 + m + (flare / n) * jaw, y + (sy / n) * jaw);
     pockets.push({
-      mx: L / 2, my: y, nx: 0, ny: sy, half: m, drop: R * 0.7,
-      hx: L / 2, hy: y + sy * 29, hr: Math.sqrt(m * m + 29 * 29),
+      mx: L / 2, my: y, nx: 0, ny: sy, half: m, drop: R * 0.35,
+      hx: L / 2, hy: y + sy * mb, hr: mr,
     });
   }
 

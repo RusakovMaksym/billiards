@@ -1,7 +1,7 @@
 // The table screen: draws the match, turns pointer input into shots, plays shots back, and shows
 // the scoreboard, controls, chat, reactions and end-of-frame cards.
 
-import { predictAim } from '../core/aim';
+import { cueDeflection, predictAim, type AimPrediction } from '../core/aim';
 import { BOT_ID } from '../core/ai';
 import type { Ball, ShotParams } from '../core/physics';
 import {
@@ -9,6 +9,7 @@ import {
   type MatchState, type Seat,
 } from '../core/rules';
 import { groupOf } from '../core/pool8';
+import { raceTo, ru } from '../core/ru';
 import { clampToZone, type HandZone, type TableGeometry } from '../core/table';
 import { sfx, setVolume, unlockAudio } from '../audio/sound';
 import { Orientations, ShotAnimator } from '../game/animator';
@@ -19,6 +20,7 @@ import { MAX_PULL_MM, Renderer3D, type CueDraw, type Frame, type PotAnim } from 
 import { BALL_COLORS, poolColor } from '../render/themes';
 import { h, toast } from './dom';
 import { icon, type IconName } from './icons';
+import { cueCanvas } from '../render/cue';
 import { buildLobby } from './lobby';
 import { maybeShowHowTo, openProfile } from './profile';
 import { mountDialog } from './dialog';
@@ -59,7 +61,7 @@ export class GameView {
   private spinX = 0;
   private spinY = 0;
   private place: { x: number; y: number } | null = null;
-  private drag: 'place' | 'power-table' | 'aim-touch' | 'power-bar' | null = null;
+  private drag: 'place' | 'aim' | 'power-bar' | null = null;
   private dragStart = { x: 0, y: 0 };
   private awaitingEcho = 0;
   private strike: { t0: number; cue: CueDraw; power: number; hit: boolean } | null = null;
@@ -88,6 +90,8 @@ export class GameView {
   private powerEl!: HTMLElement;
   private wheelEl!: HTMLElement;
   private spinEl!: HTMLElement;
+  private spinPad!: HTMLElement;
+  private trayEl!: HTMLElement;
   private scrimEl!: HTMLElement;
   private lobbyEl: HTMLElement | null = null;
   private lobbyTab: 'players' | 'rules' = 'players';
@@ -107,7 +111,7 @@ export class GameView {
     const settings = session.room?.settings ?? prefs().lastSettings;
     this.table = tableFor(settings);
     this.root = h('div.game');
-    this.canvas = h('canvas.table', { 'aria-label': 'Snooker table' }) as HTMLCanvasElement;
+    this.canvas = h('canvas.table', { 'aria-label': 'Бильярдный стол' }) as HTMLCanvasElement;
     this.root.append(this.canvas);
     this.renderer = new Renderer3D(this.canvas, this.table, settings.tableTheme);
     this.buildHud();
@@ -189,7 +193,7 @@ export class GameView {
 
   private onRoom() {
     const room = this.session.room!;
-    this.topbar.querySelector('.room-kind')!.textContent = `${room.settings.game === 'pool8' ? '8-ball pool' : 'Snooker'} / ${room.kind === 'online' ? `Table ${room.code}` : room.settings.mode === 'practice' ? 'Solo practice' : room.members.some((m) => m.id === BOT_ID) ? 'The computer' : 'Pass-and-play'}`;
+    this.topbar.querySelector('.room-kind')!.textContent = `${room.settings.game === 'pool8' ? 'Пул-восьмёрка' : 'Снукер'} / ${room.kind === 'online' ? `Стол ${room.code}` : room.settings.mode === 'practice' ? 'Тренировка' : room.members.some((m) => m.id === BOT_ID) ? 'С компьютером' : 'На одном телефоне'}`;
     const key = JSON.stringify([room.settings.game, room.settings.tableTheme, room.settings.mutators]);
     if (room.status === 'lobby') {
       this.match = null;
@@ -222,6 +226,7 @@ export class GameView {
       this.hudShown = true;
       maybeShowHowTo();
     }
+    this.root.classList.toggle('solo', room.kind === 'local');
     this.updateHud();
     if (this.overlayKind === 'match') this.showEndCard();
   }
@@ -288,7 +293,7 @@ export class GameView {
     const prev = this.match;
     this.match = m;
     const key = JSON.stringify([m.settings.game, m.settings.tableTheme, m.settings.mutators]);
-    this.canvas.setAttribute('aria-label', m.settings.game === 'pool8' ? '8-ball pool table' : 'Snooker table');
+    this.canvas.setAttribute('aria-label', m.settings.game === 'pool8' ? 'Стол для пула' : 'Стол для снукера');
     if (key !== this.tableKey) this.setTable(tableFor(m.settings), m.settings.tableTheme, key);
     this.clockDeadline = clockMs !== null ? performance.now() + clockMs : null;
 
@@ -303,7 +308,7 @@ export class GameView {
       this.pots = [];
       this.closeOverlay();
       this.orients = new Orientations();
-      this.say(`Frame ${m.frameNo}. ${this.nameOf(m.frame.turn)} to break.`, false);
+      this.say(`Партия ${m.frameNo}. Разбивает ${this.nameOf(m.frame.turn)}.`, false);
     }
 
     if (m.frame.over || m.over) this.showEndCard();
@@ -395,7 +400,7 @@ export class GameView {
     if (m.frame.ballInHand) {
       const p = this.cuePos();
       if (!canPlaceCue(this.table, m.frame.balls, p.x, p.y, this.zone())) {
-        toast(this.zone() === 'D' ? 'Put the cue ball inside the D, clear of the other balls.' : this.zone() === 'kitchen' ? 'Put the cue ball behind the line, clear of the other balls.' : 'Put the cue ball clear of the other balls.');
+        toast(this.zone() === 'D' ? 'Поставьте биток в сектор D, не касаясь других шаров.' : this.zone() === 'kitchen' ? 'Поставьте биток за линию, не касаясь других шаров.' : 'Поставьте биток так, чтобы он не касался других шаров.');
         this.pull = 0;
         this.renderPower();
         return;
@@ -429,11 +434,11 @@ export class GameView {
 
   /** "Ann" in singles, "Ann & Bob" in doubles. */
   private nameOf(side: Seat): string {
-    return this.chairsOf(side).map((c) => this.memberAt(c)?.name ?? `Player ${c + 1}`).join(' & ');
+    return this.chairsOf(side).map((c) => this.memberAt(c)?.name ?? `Игрок ${c + 1}`).join(' & ');
   }
 
   private playerName(chair: number): string {
-    return this.memberAt(chair)?.name ?? `Player ${chair + 1}`;
+    return this.memberAt(chair)?.name ?? `Игрок ${chair + 1}`;
   }
 
   // ===========================================================================================
@@ -447,7 +452,7 @@ export class GameView {
     this.processQueue(now);
     if (this.awaitingEcho && now - this.awaitingEcho > 6000) {
       this.awaitingEcho = 0;
-      toast('That shot did not reach the table. Try again.');
+      toast('Удар не дошёл до стола. Попробуйте ещё раз.');
     }
 
     let balls: Ball[];
@@ -496,7 +501,8 @@ export class GameView {
     } else if (this.canShoot()) {
       const c = this.cuePos();
       cue = { x: c.x, y: c.y, dx: this.dx, dy: this.dy, pull: this.pull, skin: this.skinFor(activeChair(this.match!)), alpha: 1, spinX: this.spinX, spinY: this.spinY };
-      guide = { mode, from: c, dx: this.dx, dy: this.dy, pred: predictAim(this.table, balls, c.x, c.y, this.dx, this.dy) };
+      const pred = this.aimPrediction(balls, c.x, c.y);
+      guide = { mode, from: c, dx: this.dx, dy: this.dy, pred, wrong: this.wrongBall(balls, pred) };
       this.sendAim(now);
     } else if (this.remote && this.match && !this.anim && !this.replay && this.remote.seat === activeChair(this.match)) {
       const r = this.remote;
@@ -507,7 +513,10 @@ export class GameView {
       const l = Math.sqrt(r.shown.dx ** 2 + r.shown.dy ** 2) || 1;
       const c = balls[0];
       cue = { x: c.x, y: c.y, dx: r.shown.dx / l, dy: r.shown.dy / l, pull: r.shown.pull, skin: this.skinFor(r.seat), alpha: 1, spinX: r.aim.spinX, spinY: r.aim.spinY };
-      if (mode !== 'off') guide = { mode: mode === 'full' ? 'ghost' : mode, from: c, dx: cue.dx, dy: cue.dy, pred: predictAim(this.table, balls, c.x, c.y, cue.dx, cue.dy) };
+      if (mode !== 'off') {
+        const pred = predictAim(this.table, balls, c.x, c.y, cue.dx, cue.dy);
+        guide = { mode: mode === 'full' ? 'ghost' : mode, from: c, dx: cue.dx, dy: cue.dy, pred, wrong: this.wrongBall(balls, pred) };
+      }
     }
 
     const placing = this.place && this.canShoot() ? { valid: canPlaceCue(this.table, this.match!.frame.balls, this.place.x, this.place.y, this.zone()), zone: this.zone() } : null;
@@ -519,6 +528,27 @@ export class GameView {
     if (can !== this.lastCan) { this.lastCan = can; this.updateHud(); }
   };
   private lastCan = false;
+
+  /** The guide for this player's own shot, redone only when something about the shot changes. */
+  private aimPrediction(balls: Ball[], x: number, y: number): AimPrediction {
+    const key = [this.match!.seq, x, y, this.dx, this.dy, this.pull, this.spinX, this.spinY, this.tableKey].join();
+    if (this.aimCache?.key !== key) {
+      const pred = predictAim(this.table, balls, x, y, this.dx, this.dy);
+      // Before the bar is touched, assume a medium shot.
+      const power = this.pull >= 0.03 ? this.pull : 0.5;
+      const real = cueDeflection(this.table, balls, pred, { dx: this.dx, dy: this.dy, power, spinX: this.spinX, spinY: this.spinY }, 150);
+      if (real) { pred.cx = real.x; pred.cy = real.y; }
+      this.aimCache = { key, pred };
+    }
+    return this.aimCache.pred;
+  }
+  private aimCache: { key: string; pred: AimPrediction } | null = null;
+
+  /** The ball the cue ball would hit first, if hitting it is a foul. */
+  private wrongBall(balls: Ball[], pred: AimPrediction): number | null {
+    const b = pred.ballId === null ? undefined : balls[pred.ballId];
+    return b && !ballOn(this.match!, b) ? b.id : null;
+  }
 
   private lobbyBalls(): Ball[] {
     const s = this.session.room?.settings;
@@ -555,24 +585,23 @@ export class GameView {
       const m = this.match!;
       if (m.frame.ballInHand) {
         const p = this.cuePos();
-        const near = Math.hypot(w.x - p.x, w.y - p.y) < this.table.R * 3.2;
-        const inBaulk = this.zone() !== 'table' && w.x < this.table.baulkX + 40;
-        if (near || inBaulk) {
+        // Fingers need a bigger target than a mouse: at least 34 px around the ball.
+        const at = this.renderer.toScreen(p.x, p.y);
+        const near = Math.hypot(w.x - p.x, w.y - p.y) < this.table.R * 3.2 || Math.hypot(px - at.x, py - at.y) < (e.pointerType === 'mouse' ? 18 : 34);
+        if (near) {
           this.drag = 'place';
           this.movePlace(w.x, w.y);
           c.setPointerCapture(e.pointerId);
           return;
         }
       }
-      if (e.pointerType === 'mouse') {
-        if (e.button !== 0) return;
-        this.drag = 'power-table';
-        this.dragStart = { x: px, y: py };
-      } else {
-        // Touch: the cue points where your finger is.
-        this.drag = 'aim-touch';
-        this.setAimTo(w.x, w.y);
-      }
+      if (e.button !== 0) return;
+      // The table only ever turns the cue; striking belongs to the power bar. A tap points at the
+      // spot, a drag turns from anywhere, so the finger never covers the ball you are aiming at.
+      this.drag = 'aim';
+      this.dragStart = { x: px, y: py };
+      this.touchMoved = false;
+      this.touchAngle = this.angleTo(w);
       c.setPointerCapture(e.pointerId);
     });
     c.addEventListener('pointermove', (e) => {
@@ -580,33 +609,26 @@ export class GameView {
       const { px, py } = local(e);
       const w = this.renderer.toWorld(px, py);
       if (this.drag === 'place') this.movePlace(w.x, w.y);
-      else if (this.drag === 'aim-touch') this.setAimTo(w.x, w.y);
-      else if (this.drag === 'power-table') {
-        const cpos = this.cuePos();
-        const a = this.renderer.toScreen(cpos.x, cpos.y);
-        const b = this.renderer.toScreen(cpos.x + this.dx * 100, cpos.y + this.dy * 100);
-        const sl = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-        const along = ((px - this.dragStart.x) * (b.x - a.x) + (py - this.dragStart.y) * (b.y - a.y)) / sl;
-        this.pull = Math.max(0, Math.min(1, -along / 240));
-        this.aimDirty = true;
-        this.renderPower();
-      } else if (e.pointerType === 'mouse') {
-        if (e.shiftKey) {
-          // Fine aim: rotate by a fraction of the pointer's angular movement.
-          const cpos = this.cuePos();
-          const target = Math.atan2(w.y - cpos.y, w.x - cpos.x);
-          const cur = Math.atan2(this.dy, this.dx);
-          let d = target - cur;
-          while (d > Math.PI) d -= Math.PI * 2;
-          while (d < -Math.PI) d += Math.PI * 2;
-          this.rotateAim(d * 0.08);
-        } else this.setAimTo(w.x, w.y);
+      else if (this.drag === 'aim') {
+        if (!this.touchMoved && Math.hypot(px - this.dragStart.x, py - this.dragStart.y) < 8) return;
+        const angle = this.angleTo(w);
+        if (this.touchMoved) {
+          let d = angle - this.touchAngle;
+          if (d > Math.PI) d -= Math.PI * 2;
+          else if (d < -Math.PI) d += Math.PI * 2;
+          // Right next to the cue ball a tiny move is a huge angle: calm it down.
+          const p = this.cuePos();
+          this.rotateAim(d * Math.min(1, Math.hypot(w.x - p.x, w.y - p.y) / 300));
+        }
+        this.touchMoved = true;
+        this.touchAngle = angle;
       }
     });
-    const end = () => {
-      if (this.drag === 'power-table') {
-        if (this.pull >= 0.03) this.shoot();
-        else { this.pull = 0; this.renderPower(); }
+    const end = (e: PointerEvent) => {
+      if (this.drag === 'aim' && !this.touchMoved && this.canShoot()) {
+        const { px, py } = local(e);
+        const w = this.renderer.toWorld(px, py);
+        this.setAimTo(w.x, w.y);
       }
       this.drag = null;
     };
@@ -619,6 +641,14 @@ export class GameView {
       this.rotateAim(Math.sign(e.deltaY) * (e.shiftKey ? 0.01 : 0.0025));
       this.spinWheelVisual(Math.sign(e.deltaY) * 6);
     }, { passive: false });
+  }
+
+  private touchMoved = false;
+  private touchAngle = 0;
+
+  private angleTo(w: { x: number; y: number }): number {
+    const p = this.cuePos();
+    return Math.atan2(w.y - p.y, w.x - p.x);
   }
 
   private movePlace(x: number, y: number) {
@@ -646,14 +676,25 @@ export class GameView {
   };
 
   private onResize = () => {
-    const w = window.innerWidth, hgt = window.innerHeight;
+    const w = this.root.clientWidth || window.innerWidth, hgt = this.root.clientHeight || window.innerHeight;
     const portrait = hgt > w * 1.05;
+    const phone = !this.inLobby && (portrait ? w <= 600 : hgt <= 520);
+    this.root.classList.toggle('compact', phone);
     const short = hgt < 520;
     let pad = portrait
-      ? { top: 222, right: 66, bottom: 86, left: 66 }
-      : { top: short ? 138 : 184, right: 96, bottom: 80, left: 96 };
+      ? { top: 222, right: 76, bottom: 86, left: 76 }
+      : { top: short ? 138 : 224, right: 110, bottom: 80, left: 100 };
     // In the lobby, slide the table out from under the panel when there is room.
     if (this.inLobby) pad = w > 900 ? { top: 100, right: 32, bottom: 40, left: Math.min(560, w * 0.42) } : { top: 80, right: 8, bottom: 16, left: 8 };
+    if (phone) {
+      // The table gets the whole screen except a thin strip on top and the two control rails.
+      const css = getComputedStyle(this.root);
+      const inset = (side: string) => parseFloat(css.getPropertyValue(`--safe-${side}`)) || 0;
+      pad = portrait
+        ? { top: 92 + inset('top'), right: 12, bottom: 12 + inset('bottom'), left: 12 }
+        // The home indicator may float over the bottom rail; it does not need its own strip.
+        : { top: 42 + inset('top'), right: 66 + inset('right'), bottom: 8 + inset('bottom') / 3, left: 62 + inset('left') };
+    }
     this.renderer.setPadding(pad);
     this.placeRails();
   };
@@ -664,17 +705,17 @@ export class GameView {
   private buildHud() {
     this.sides = [h('div.side-card'), h('div.side-card.right')];
     this.midEl = h('div.mid');
-    this.boardEl = h('div.board', { role: 'region', 'aria-label': 'Scoreboard' }, this.sides[0], this.midEl, this.sides[1]);
+    this.boardEl = h('div.board', { role: 'region', 'aria-label': 'Счёт' }, this.sides[0], this.midEl, this.sides[1]);
     this.statusEl = h('div.status', { 'aria-live': 'polite' });
     this.commentaryEl = h('div.commentary', { role: 'status' });
 
     this.menuEl = h('div.menu.panel', { hidden: true, role: 'menu' });
-    const menuBtn = h('button.icon-btn', { type: 'button', 'aria-label': 'Menu', title: 'Table menu', onclick: () => this.toggleMenu() }, icon('sliders'));
-    this.chatBtn = h('button.icon-btn', { type: 'button', 'aria-label': 'Chat', onclick: () => this.toggleChat() }, icon('chat')) as HTMLButtonElement;
-    const reactBtn = h('button.icon-btn', { type: 'button', 'aria-label': 'Send a reaction', onclick: () => { this.reactEl.hidden = !this.reactEl.hidden; this.menuEl.hidden = true; } }, icon('smile'));
+    const menuBtn = h('button.icon-btn.menu-btn', { type: 'button', 'aria-label': 'Меню', title: 'Меню стола', onclick: () => this.toggleMenu() }, icon('sliders'));
+    this.chatBtn = h('button.icon-btn', { type: 'button', 'aria-label': 'Чат', onclick: () => this.toggleChat() }, icon('chat')) as HTMLButtonElement;
+    const reactBtn = h('button.icon-btn', { type: 'button', 'aria-label': 'Отправить реакцию', onclick: () => { this.reactEl.hidden = !this.reactEl.hidden; this.menuEl.hidden = true; } }, icon('smile'));
 
     this.chatLog = h('div.chat-log');
-    const input = h('input.input', { placeholder: 'Say something nice', maxlength: 240, 'aria-label': 'Chat message' }) as HTMLInputElement;
+    const input = h('input.input', { placeholder: 'Напишите что-нибудь', maxlength: 240, 'aria-label': 'Сообщение' }) as HTMLInputElement;
     const form = h('form.row', {
       onsubmit: (e: Event) => {
         e.preventDefault();
@@ -683,25 +724,26 @@ export class GameView {
         this.session.send({ t: 'chat', text });
         input.value = '';
       },
-    }, input, h('button.btn.btn-sm', { type: 'submit' }, 'Send'));
+    }, input, h('button.btn.btn-sm', { type: 'submit' }, 'Отправить'));
     this.chatEl = h('div.drawer.panel', { hidden: true },
-      h('div.card-head', {}, h('h2', {}, 'Table talk'), h('button.icon-btn', { type: 'button', 'aria-label': 'Close chat', onclick: () => this.toggleChat() }, icon('x', 18))),
+      h('div.card-head', {}, h('h2', {}, 'Чат'), h('button.icon-btn', { type: 'button', 'aria-label': 'Закрыть чат', onclick: () => this.toggleChat() }, icon('x', 18))),
       this.chatLog, form);
 
     this.reactEl = h('div.react-bar', { hidden: true, style: 'right: 12px; top: 64px' });
     for (const e of REACTIONS) {
-      this.reactEl.append(h('button', { type: 'button', 'aria-label': `React ${e}`, onclick: () => { this.session.send({ t: 'react', emoji: e }); this.reactEl.hidden = true; } }, e));
+      this.reactEl.append(h('button', { type: 'button', 'aria-label': `Реакция ${e}`, onclick: () => { this.session.send({ t: 'react', emoji: e }); this.reactEl.hidden = true; } }, e));
     }
 
     this.scrimEl = h('div.scrim', { hidden: true });
     this.topbar = h('header.room-header', {},
       h('div.room-identity', {}, h('span.eight-mark', { 'aria-hidden': 'true' }, '8'),
-        h('div', {}, h('span.room-brand', {}, 'obsidian'), h('span.room-kind', {}, 'Your private table'))),
+        h('div', {}, h('span.room-brand', {}, 'obsidian'), h('span.room-kind', {}, 'Ваш стол'))),
       h('div.room-actions', {}, menuBtn, reactBtn, this.chatBtn),
     );
     this.buildRails();
-    const help = h('div.table-help', {}, h('span', {}, 'Aim'), h('span', { 'aria-hidden': 'true' }, '·'), h('span', {}, 'Pull back'), h('span', { 'aria-hidden': 'true' }, '·'), h('span', {}, 'Release to shoot'), h('button', { type: 'button', onclick: () => maybeShowHowTo(true) }, icon('help', 15), 'Controls'));
-    this.root.append(this.topbar, h('div.scoreboard-wrap', {}, this.boardEl), this.statusEl, this.commentaryEl, this.powerRail, this.aimRail, this.menuEl, this.chatEl, this.reactEl, this.scrimEl, help);
+    const help = h('div.table-help', {}, h('span', {}, 'Цель'), h('span', { 'aria-hidden': 'true' }, '·'), h('span', {}, 'Замах'), h('span', { 'aria-hidden': 'true' }, '·'), h('span', {}, 'Удар'), h('button', { type: 'button', onclick: () => maybeShowHowTo(true) }, icon('help', 15), 'Управление'));
+    this.root.append(this.topbar, h('div.scoreboard-wrap', {}, this.boardEl), this.statusEl, this.commentaryEl, this.powerRail, this.aimRail, this.menuEl, this.chatEl, this.reactEl, this.scrimEl, this.spinPad, help,
+      h('div.rotate', { role: 'status' }, icon('phone', 44), h('b', {}, 'Поверните телефон'), h('span', {}, 'Играть удобнее горизонтально. Если экран не поворачивается, отключите блокировку поворота.')));
     this.hudEls = [this.boardEl, this.statusEl, this.commentaryEl, this.powerRail, this.aimRail, help];
   }
 
@@ -710,12 +752,13 @@ export class GameView {
     // ---- power
     this.powerEl = h('div.power', {
       role: 'slider', tabindex: 0,
-      'aria-label': 'Power. Drag down to pull the cue back, let go to strike.',
+      'aria-label': 'Сила. Потяните вниз и отпустите для удара.',
       'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': 0,
-    }, h('div.ticks'), h('div.fill'), h('div.stick'), h('div.pct.num'));
+    }, h('div.heat'), h('div.ticks'), h('div.stick', {}, cueCanvas(20, 420)), h('div.pct.num'));
     const setPower = (e: PointerEvent) => {
       const r = this.powerEl.getBoundingClientRect();
-      this.pull = Math.max(0, Math.min(1, (e.clientY - r.top - 8) / (r.height - 16)));
+      // Charged by how far you pull, not by where you touch: a tap never strikes.
+      this.pull = Math.max(0, Math.min(1, (e.clientY - this.powerFrom - 6) / (r.height * 0.72)));
       this.aimDirty = true;
       this.renderPower();
     };
@@ -723,6 +766,7 @@ export class GameView {
       unlockAudio();
       if (!this.canShoot()) return;
       this.drag = 'power-bar';
+      this.powerFrom = e.clientY;
       this.powerEl.setPointerCapture(e.pointerId);
       setPower(e);
     });
@@ -734,12 +778,15 @@ export class GameView {
       else { this.pull = 0; this.renderPower(); }
     });
     this.powerEl.addEventListener('pointercancel', () => { this.drag = null; this.pull = 0; this.renderPower(); });
-    this.powerRail = h('div.rail', {}, h('span.cap', { 'aria-hidden': 'true' }, 'POWER'), this.powerEl);
+    this.powerRail = h('div.rail', {}, h('span.cap', { 'aria-hidden': 'true' }, 'СИЛА'), this.powerEl);
 
     // ---- spin
-    this.spinEl = h('div.spin', { role: 'slider', tabindex: 0, 'aria-label': 'Spin: where the cue tip strikes the cue ball. W A S D to adjust.' }, h('div.tip'));
+    this.spinEl = h('div.spin', { role: 'slider', tabindex: 0, 'aria-label': 'Винт: точка удара по битку. Клавиши W A S D.' }, h('div.tip'));
+    const pad = h('div.spin', { 'aria-hidden': 'true' }, h('div.tip'));
+    this.spinPad = h('div.spin-pad', { hidden: true }, pad, h('span', {}, 'Ведите точку удара. Коснитесь рядом, чтобы закрыть.'));
+    this.spinPad.addEventListener('pointerdown', (e) => { if (e.target !== pad) this.spinPad.hidden = true; });
     const setSpin = (e: PointerEvent) => {
-      const r = this.spinEl.getBoundingClientRect();
+      const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
       let x = ((e.clientX - r.left) / r.width) * 2 - 1;
       let y = -(((e.clientY - r.top) / r.height) * 2 - 1);
       const l = Math.hypot(x, y);
@@ -750,8 +797,16 @@ export class GameView {
       this.aimDirty = true;
       this.renderSpin();
     };
-    this.spinEl.addEventListener('pointerdown', (e) => { if (!this.canShoot()) return; this.spinEl.setPointerCapture(e.pointerId); setSpin(e); });
-    this.spinEl.addEventListener('pointermove', (e) => { if (this.canShoot() && this.spinEl.hasPointerCapture(e.pointerId)) setSpin(e); });
+    for (const el of [this.spinEl, pad]) {
+      el.addEventListener('pointerdown', (e) => {
+        if (!this.canShoot()) return;
+        // On a phone the small ball opens a large one: a fingertip needs the room.
+        if (el === this.spinEl && this.root.classList.contains('compact')) { this.spinPad.hidden = false; return; }
+        el.setPointerCapture(e.pointerId);
+        setSpin(e);
+      });
+      el.addEventListener('pointermove', (e) => { if (this.canShoot() && el.hasPointerCapture(e.pointerId)) setSpin(e); });
+    }
     this.spinEl.addEventListener('dblclick', () => { if (!this.canShoot()) return; this.spinX = 0; this.spinY = 0; this.aimDirty = true; this.renderSpin(); });
     this.spinEl.addEventListener('keydown', (e) => {
       if (!this.canShoot()) return;
@@ -767,7 +822,7 @@ export class GameView {
     });
 
     // ---- fine-aim wheel: drag up and down to turn the cue a hair at a time
-    this.wheelEl = h('div.wheel', { role: 'slider', tabindex: 0, 'aria-label': 'Fine aim. Drag up or down, or use the arrow keys.' }, h('div.ridges'));
+    this.wheelEl = h('div.wheel', { role: 'slider', tabindex: 0, 'aria-label': 'Точная наводка. Крутите вверх и вниз или жмите стрелки.' }, h('div.ridges'));
     let lastY = 0;
     this.wheelEl.addEventListener('pointerdown', (e) => {
       if (!this.canShoot()) return;
@@ -782,10 +837,13 @@ export class GameView {
       this.spinWheelVisual(dy);
     });
 
-    this.aimRail = h('div.rail', {}, h('span.cap', { 'aria-hidden': 'true' }, 'SPIN'), this.spinEl, h('span.cap', { 'aria-hidden': 'true', style: 'margin-top:6px' }, 'AIM'), this.wheelEl);
+    this.trayEl = h('div.tray', { 'aria-label': 'Забитые шары' });
+    this.aimRail = h('div.rail', {}, h('span.cap', { 'aria-hidden': 'true' }, 'ВИНТ'), this.spinEl, h('div.rail-low', {}, this.wheelEl, this.trayEl));
     this.renderSpin();
     this.renderPower();
   }
+
+  private powerFrom = 0;
 
   private placeRails() {
     const lefty = prefs().leftHanded;
@@ -801,24 +859,26 @@ export class GameView {
   private renderSpin() {
     const length = Math.hypot(this.spinX, this.spinY);
     if (length > 1) { this.spinX /= length; this.spinY /= length; }
-    const tip = this.spinEl?.querySelector('.tip') as HTMLElement | null;
-    if (!tip) return;
-    tip.style.left = `${50 + this.spinX * 38}%`;
-    tip.style.top = `${50 - this.spinY * 38}%`;
+    if (!this.spinEl) return;
+    for (const tip of [this.spinEl, this.spinPad].map((el) => el.querySelector('.tip') as HTMLElement)) {
+      tip.style.left = `${50 + this.spinX * 38}%`;
+      tip.style.top = `${50 - this.spinY * 38}%`;
+    }
     this.spinEl.setAttribute('aria-valuetext', spinWords(this.spinX, this.spinY));
   }
 
   private renderPower() {
     if (!this.powerEl) return;
     const p = this.pull;
-    const fill = this.powerEl.querySelector('.fill') as HTMLElement;
+    const heat = this.powerEl.querySelector('.heat') as HTMLElement;
     const stick = this.powerEl.querySelector('.stick') as HTMLElement;
     const pct = this.powerEl.querySelector('.pct') as HTMLElement;
-    fill.style.height = `${p * 100}%`;
-    stick.style.transform = `translateY(${p * (this.powerEl.clientHeight - 40)}px)`;
+    heat.style.setProperty('--charge', String(p));
+    stick.style.transform = `translateY(${p * this.powerEl.clientHeight * 0.72}px)`;
     pct.textContent = p > 0 ? `${Math.round(p * 100)}` : '';
     this.powerEl.setAttribute('aria-valuenow', String(Math.round(p * 100)));
     const can = this.canShoot();
+    if (!can) this.spinPad.hidden = true;
     this.powerEl.classList.toggle('disabled', !can);
     this.wheelEl?.classList.toggle('disabled', !can);
   }
@@ -836,7 +896,7 @@ export class GameView {
         card.classList.remove('active');
         card.append(
           h('div.faces', {}, h('span.avatar', {}, icon('target', 18))),
-          h('div.who', {}, h('div.name', {}, m?.settings.game === 'pool8' ? 'Best run' : 'Best break'), h('div.sub', {}, plural(m?.stats[0].pots ?? 0, 'pot'))),
+          h('div.who', {}, h('div.name', {}, m?.settings.game === 'pool8' ? 'Лучшая серия' : 'Лучший брейк'), h('div.sub', {}, `Забито: ${m?.stats[0].pots ?? 0}`)),
           h('span.score', {}, String(m?.stats[0].highBreak ?? 0)),
         );
         continue;
@@ -851,35 +911,44 @@ export class GameView {
       const pool = m?.settings.game === 'pool8';
       const group = pool ? m!.frame.pool?.groups[seat] ?? null : null;
       if (m) {
-        if (pool) sub = group ? `${group === 'solid' ? 'Solids' : 'Stripes'}` : m.frame.pool?.broken ? 'Open table' : '';
-        if (active && m.frame.currentBreak > 0) sub = pool ? `${sub ? sub + ', ' : ''}run of ${m.frame.currentBreak}` : `Break ${m.frame.currentBreak}`;
-        else if (doubles) sub = active ? `${this.playerName(upChair)} at the table` : `${this.playerName(upChair)} up next`;
-        else if (active && mem?.id === BOT_ID && !this.anim) sub = 'Thinking…';
-        else if (!pool && m.stats[seat].highBreak > 0) sub = `High break ${m.stats[seat].highBreak}`;
-        if (mem && !mem.connected) sub = `${mem.name} reconnecting`;
+        if (pool) sub = group ? `${group === 'solid' ? 'Сплошные' : 'Полосатые'}` : m.frame.pool?.broken ? 'Открытый стол' : '';
+        if (active && m.frame.currentBreak > 0) sub = pool ? `${sub ? sub + ', ' : ''}серия ${m.frame.currentBreak}` : `Серия ${m.frame.currentBreak}`;
+        else if (doubles) sub = active ? `Бьёт ${this.playerName(upChair)}` : `Далее ${this.playerName(upChair)}`;
+        else if (active && mem?.id === BOT_ID && !this.anim) sub = 'Думает…';
+        else if (!pool && m.stats[seat].highBreak > 0) sub = `Лучшая серия ${m.stats[seat].highBreak}`;
+        if (mem && !mem.connected) sub = `${mem.name}: нет связи`;
       }
       const faces = h('div.faces', {}, ...this.chairsOf(seat).map((c) => h('span.avatar', { class: doubles && c !== upChair ? 'dim' : '' }, this.memberAt(c)?.avatar ?? '·')));
       // Pool: the group's balls still on the table, as little balls.
-      const groupRack = group && m ? h('div.mini-rack', { 'aria-label': `${group}s left` },
+      const groupRack = group && m ? h('div.mini-rack', { 'aria-label': 'Осталось забить' },
         ...m.frame.balls.filter((b) => b.on && groupOf(b.n) === group).map((b) => miniBall(b.n!))) : null;
       card.append(
         faces,
         h('div.who', {}, h('div.name', {}, this.nameOf(seat)), h('div.sub', {}, sub), groupRack),
-        h('span.score', { 'aria-label': `${this.nameOf(seat)}: ${m?.frame.scores[seat] ?? 0}${pool ? ' balls cleared' : ' points'}` }, String(m?.frame.scores[seat] ?? 0)),
+        h('span.score', { 'aria-label': `${this.nameOf(seat)}: ${m?.frame.scores[seat] ?? 0}${pool ? ' забито' : ' очков'}` }, String(m?.frame.scores[seat] ?? 0)),
       );
     }
     this.midEl.innerHTML = '';
     if (m && !practice) {
-      this.midEl.append(h('div.fs', {}, `${m.frames[0]} – ${m.frames[1]}`), h('div.bo', {}, m.settings.bestOf > 1 ? `Best of ${m.settings.bestOf}` : `Frame ${m.frameNo}`));
+      this.midEl.append(h('div.fs', {}, `${m.frames[0]} – ${m.frames[1]}`), h('div.bo', {}, m.settings.bestOf > 1 ? raceTo(m.settings.bestOf) : `Партия ${m.frameNo}`));
     } else {
-      this.midEl.append(h('div.fs', {}, practice ? `${m?.frameNo ?? 1}` : '0 – 0'), h('div.bo', {}, practice ? 'Rack' : 'Frames'));
+      this.midEl.append(h('div.fs', {}, practice ? `${m?.frameNo ?? 1}` : '0 – 0'), h('div.bo', {}, practice ? 'Расклад' : 'Партии'));
     }
+
+    // A local game has no lobby, so there the wheel follows this player's own switch in the menu.
+    this.wheelEl.hidden = !(room.kind === 'local' ? prefs().lastSettings : m?.settings ?? room.settings).fineAim;
+    const down = m?.settings.game === 'pool8' ? m.frame.balls.filter((b) => !b.on && b.kind === 'pool') : [];
+    this.trayEl.hidden = m?.settings.game !== 'pool8';
+    this.trayEl.replaceChildren(...down.map((b) => { const el = miniBall(b.n!); el.append(h('i', {}, String(b.n))); return el; }));
 
     // Status tags under the board.
     this.statusEl.innerHTML = '';
     if (!m || m.frame.over) { this.renderPower(); return; }
     const f = m.frame;
-    if (this.canShoot() && !practice) this.statusEl.append(h('span.tag.go', {}, 'Your shot'));
+    const placing = f.ballInHand && this.controls(f.turn);
+    const where = f.hand === 'table' ? 'куда угодно' : f.hand === 'kitchen' ? 'за линию' : 'в сектор D';
+    if (placing) this.statusEl.append(h('span.tag.go.placing', {}, h('span.long', {}, practice ? '' : 'Ваш удар: '), `биток ${where}`));
+    else if (this.canShoot() && !practice) this.statusEl.append(h('span.tag.go', {}, 'Ваш удар'));
     const pool = m.settings.game === 'pool8';
     const dot = h('span.ball-dot');
     if (pool) {
@@ -891,20 +960,16 @@ export class GameView {
         ? 'conic-gradient(#e9c21b 0 16%, #0f7a3c 0 33%, #6b3a1c 0 50%, #1347b5 0 66%, #ee7fa6 0 83%, #17161a 0)'
         : BALL_COLORS[sequenceTarget(f.balls) ?? 'black'].base;
     }
-    this.statusEl.append(h('span.tag', {}, dot, `On: ${onLabel(m)}`));
+    this.statusEl.append(h('span.tag.on', {}, dot, onLabel(m)));
     if (!practice && !pool) {
       const rem = pointsRemaining(f);
-      this.statusEl.append(h('span.tag', {}, `${rem} left`));
+      this.statusEl.append(h('span.tag', {}, `На столе ${ru(rem, 'очко', 'очка', 'очков')}`));
       const lead = f.scores[f.turn] - f.scores[1 - f.turn];
-      if (-lead > rem) this.statusEl.append(h('span.tag.hot', {}, 'Needs snookers'));
+      if (-lead > rem) this.statusEl.append(h('span.tag.hot', {}, 'Нужны снукеры'));
     }
-    if (f.respottedBlack) this.statusEl.append(h('span.tag.warn', {}, 'Re-spotted black'));
-    if (f.ballInHand && this.controls(f.turn)) {
-      const where = f.hand === 'table' ? 'anywhere' : f.hand === 'kitchen' ? 'behind the line' : 'in the D';
-      this.statusEl.append(h('span.tag', {}, `Ball in hand: place it ${where}`));
-    }
-    if (f.decision && !this.controls(f.decision.seat)) this.statusEl.append(h('span.tag.warn', {}, `${this.nameOf(f.decision.seat)} is choosing`));
-    if (this.replay) this.statusEl.append(h('span.tag.warn', {}, icon('replay', 14), 'Replay'));
+    if (f.respottedBlack) this.statusEl.append(h('span.tag.warn', {}, 'Решает чёрный'));
+    if (f.decision && !this.controls(f.decision.seat)) this.statusEl.append(h('span.tag.warn', {}, `Выбирает ${this.nameOf(f.decision.seat)}`));
+    if (this.replay) this.statusEl.append(h('span.tag.warn', {}, icon('replay', 14), 'Повтор'));
     this.statusEl.append(h('span.tag', { 'data-clock': '1', hidden: true }));
     this.renderPower();
   }
@@ -914,7 +979,7 @@ export class GameView {
     if (!el) return;
     if (this.clockDeadline === null || this.anim || this.match?.frame.over) { el.hidden = true; return; }
     const left = Math.max(0, Math.ceil((this.clockDeadline - now) / 1000));
-    const text = `Shot clock ${left}s`;
+    const text = `Осталось ${left} с`;
     if (el.textContent !== text) {
       el.textContent = text;
       el.className = left <= 5 ? 'tag hot' : 'tag';
@@ -963,13 +1028,13 @@ export class GameView {
     const foul = m.lastShot?.foul;
     const offender = this.nameOf(d.offender);
     const local = this.session.room?.kind === 'local';
-    const who = local ? this.nameOf(d.seat) : 'you';
-    this.openOverlay('decision', this.card('flag', foul ? `Foul by ${offender}` : 'Your call',
-      h('p', {}, foul ? `${cap(foul.reason)}. ${foul.penalty} points to ${who}.` : ''),
-      d.freeBall ? h('p', {}, `${local ? cap(who) + ' is' : "You're"} snookered, so it's a free ball: any ball can be played as the ball on.`) : null,
+    const who = local ? this.nameOf(d.seat) : 'Вам';
+    this.openOverlay('decision', this.card('flag', foul ? `Фол: ${offender}` : 'Ваш выбор',
+      h('p', {}, foul ? `${cap(foul.reason)}. ${who}: +${ru(foul.penalty, 'очко', 'очка', 'очков')}.` : ''),
+      d.freeBall ? h('p', {}, 'Прямой удар закрыт, поэтому шар свободный: играть можно любой.') : null,
       h('div.actions', {},
-        h('button.btn.btn-gold', { type: 'button', onclick: () => { this.session.send({ t: 'decide', seq: m.seq, choice: 'play' }); this.closeOverlay(); } }, d.freeBall ? 'Take the free ball' : 'Play from here'),
-        m.settings.playAgain ? h('button.btn', { type: 'button', onclick: () => { this.session.send({ t: 'decide', seq: m.seq, choice: 'putBack' }); this.closeOverlay(); } }, `Make ${offender} play again`) : null,
+        h('button.btn.btn-gold', { type: 'button', onclick: () => { this.session.send({ t: 'decide', seq: m.seq, choice: 'play' }); this.closeOverlay(); } }, d.freeBall ? 'Играть свободный шар' : 'Играть отсюда'),
+        m.settings.playAgain ? h('button.btn', { type: 'button', onclick: () => { this.session.send({ t: 'decide', seq: m.seq, choice: 'putBack' }); this.closeOverlay(); } }, `Пусть бьёт ${offender}`) : null,
       ),
     ));
   }
@@ -981,30 +1046,30 @@ export class GameView {
     const seated = this.myChairs().length > 0 || this.session.isHost;
     const f = m.frame;
     if (practice) {
-      this.openOverlay('frame', this.card('trophy', 'Table cleared',
-        h('p', {}, `Best break so far: ${m.stats[0].highBreak}. ${m.stats[0].pots} pots from ${m.stats[0].shots} shots.`),
-        h('div.actions', {}, h('button.btn.btn-gold', { type: 'button', onclick: () => this.session.send({ t: 'nextFrame', seq: m.seq }) }, 'Rack them up again')),
+      this.openOverlay('frame', this.card('trophy', 'Стол очищен',
+        h('p', {}, `Лучшая серия: ${m.stats[0].highBreak}. Забито ${m.stats[0].pots}, ударов ${m.stats[0].shots}.`),
+        h('div.actions', {}, h('button.btn.btn-gold', { type: 'button', onclick: () => this.session.send({ t: 'nextFrame', seq: m.seq }) }, 'Расставить заново')),
       ));
       return;
     }
     const w = f.winner ?? 0;
     const statRows: Array<[string, (s: Seat) => string]> = [
-      ['Frame score', (s) => String(f.scores[s])],
-      ['Highest break', (s) => String(m.stats[s].highBreak)],
-      ['Balls potted', (s) => String(m.stats[s].pots)],
-      ['Fouls', (s) => String(m.stats[s].fouls)],
+      ['Счёт партии', (s) => String(f.scores[s])],
+      ['Лучшая серия', (s) => String(m.stats[s].highBreak)],
+      ['Забито шаров', (s) => String(m.stats[s].pots)],
+      ['Фолы', (s) => String(m.stats[s].fouls)],
     ];
     const table = h('table.stats', {},
       h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, this.nameOf(0)), h('th', {}, this.nameOf(1)))),
       h('tbody', {}, ...statRows.map(([label, fn]) => h('tr', {}, h('td', {}, label), h('td.big', {}, fn(0)), h('td.big', {}, fn(1))))),
     );
     if (!m.over) {
-      this.openOverlay('frame', this.card('trophy', `${this.nameOf(w)} takes frame ${m.frameNo}`,
-        h('p', {}, `Frames ${m.frames[0]}–${m.frames[1]}. First to ${Math.floor(m.settings.bestOf / 2) + 1} wins.`),
+      this.openOverlay('frame', this.card('trophy', `Партия ${m.frameNo}: победа, ${this.nameOf(w)}`,
+        h('p', {}, `По партиям ${m.frames[0]}–${m.frames[1]}. ${raceTo(m.settings.bestOf)}.`),
         table,
         h('div.actions', {}, seated
-          ? h('button.btn.btn-gold', { type: 'button', onclick: () => this.session.send({ t: 'nextFrame', seq: m.seq }) }, 'Next frame')
-          : h('p', {}, 'Waiting for the players to start the next frame.')),
+          ? h('button.btn.btn-gold', { type: 'button', onclick: () => this.session.send({ t: 'nextFrame', seq: m.seq }) }, 'Следующая партия')
+          : h('p', {}, 'Ждём, когда игроки начнут следующую партию.')),
       ));
       return;
     }
@@ -1021,15 +1086,15 @@ export class GameView {
     const seated = this.myChairs().length > 0;
     const sideMember = (side: Seat): Member => ({ ...(this.memberAt(side) ?? { id: '', cue: 'maple', connected: true, avatar: '🎱', name: '' }), name: this.nameOf(side) });
     const players: [Member | undefined, Member | undefined] = [sideMember(0), sideMember(1)];
-    this.openOverlay('match', this.card('trophy', `${this.nameOf(w)} wins ${m.frames[w]}–${m.frames[1 - w]}`,
+    this.openOverlay('match', this.card('trophy', `Победа: ${this.nameOf(w)}, ${m.frames[w]}–${m.frames[1 - w]}`,
       table,
       h('div.actions', {},
-        seated ? h('button.btn.btn-gold', { type: 'button', disabled: voted && !local, onclick: () => this.session.send({ t: 'rematch' }) }, voted && !local ? `Waiting for ${waitingOn.join(', ') || 'opponent'}` : 'Rematch') : null,
-        h('button.btn', { type: 'button', onclick: () => shareResult(m, players) }, icon('share', 18), 'Share result'),
+        seated ? h('button.btn.btn-gold', { type: 'button', disabled: voted && !local, onclick: () => this.session.send({ t: 'rematch' }) }, voted && !local ? `Ждём: ${waitingOn.join(', ') || 'соперник'}` : 'Реванш') : null,
+        h('button.btn', { type: 'button', onclick: () => shareResult(m, players) }, icon('share', 18), 'Поделиться'),
       ),
       h('div.actions', {},
-        this.session.isHost && !local ? h('button.btn.btn-ghost', { type: 'button', onclick: () => this.session.send({ t: 'toLobby' }) }, 'Change settings') : null,
-        h('button.btn.btn-ghost', { type: 'button', onclick: () => this.hooks.leave() }, 'Leave table'),
+        this.session.isHost && !local ? h('button.btn.btn-ghost', { type: 'button', onclick: () => this.session.send({ t: 'toLobby' }) }, 'Изменить настройки') : null,
+        h('button.btn.btn-ghost', { type: 'button', onclick: () => this.hooks.leave() }, 'Выйти из-за стола'),
       ),
     ));
   }
@@ -1040,18 +1105,18 @@ export class GameView {
       h('p', {}, body),
       h('div.actions', {},
         h('button.btn.btn-gold', { type: 'button', onclick: () => { this.closeOverlay(); run(); } }, ok),
-        h('button.btn', { type: 'button', onclick: () => this.closeOverlay() }, 'Keep playing'),
+        h('button.btn', { type: 'button', onclick: () => this.closeOverlay() }, 'Играть дальше'),
       ),
     ));
   }
 
   private lost() {
     const guest = !this.session.isHost && this.session.room?.kind === 'online';
-    this.openOverlay('lost', this.card('link', guest ? 'Lost the table' : 'Disconnected',
-      h('p', {}, guest ? 'The connection to the host dropped. If they are still at the table, you can rejoin and pick up where you left off.' : 'This table has closed.'),
+    this.openOverlay('lost', this.card('link', guest ? 'Связь потеряна' : 'Нет связи',
+      h('p', {}, guest ? 'Соединение с хозяином стола прервалось. Если стол ещё открыт, вернитесь и продолжите с того же места.' : 'Этот стол закрыт.'),
       h('div.actions', {},
-        guest && this.hooks.reconnect ? h('button.btn.btn-gold', { type: 'button', onclick: () => this.hooks.reconnect!() }, 'Rejoin') : null,
-        h('button.btn', { type: 'button', onclick: () => this.hooks.leave() }, 'Back to the club'),
+        guest && this.hooks.reconnect ? h('button.btn.btn-gold', { type: 'button', onclick: () => this.hooks.reconnect!() }, 'Вернуться') : null,
+        h('button.btn', { type: 'button', onclick: () => this.hooks.leave() }, 'На главную'),
       ),
     ));
   }
@@ -1074,26 +1139,34 @@ export class GameView {
       h('button.item', { type: 'button', role: 'menuitem', class: danger ? 'danger' : '', onclick: () => { this.menuEl.hidden = true; run(); } }, icon(ic, 18), h('span', {}, label), val ? h('span.val', {}, val) : null);
     this.menuEl.innerHTML = '';
     this.menuEl.append(
-      this.lastShot ? item('replay', 'Instant replay', () => this.startReplay(), 'half speed') : '',
-      item('help', 'How to play', () => maybeShowHowTo(true)),
-      item('user', 'Profile and settings', () => openProfile({ onChange: () => { this.placeRails(); this.updateHud(); } })),
-      item(p.sound > 0 ? 'volume' : 'mute', 'Sound', () => {
+      this.lastShot ? item('replay', 'Повтор удара', () => this.startReplay(), 'замедленно') : '',
+      item('help', 'Как играть', () => maybeShowHowTo(true)),
+      item('user', 'Профиль и настройки', () => openProfile({ onChange: () => { this.placeRails(); this.updateHud(); } })),
+      item(p.sound > 0 ? 'volume' : 'mute', 'Звук', () => {
         const v = p.sound > 0 ? 0 : 0.8;
         savePrefs({ sound: v });
         setVolume(v);
-      }, p.sound > 0 ? 'On' : 'Off'),
-      item('swap', 'Left-handed controls', () => { savePrefs({ leftHanded: !p.leftHanded }); this.placeRails(); }, p.leftHanded ? 'On' : 'Off'),
-      item('hash', 'Numbers on balls', () => savePrefs({ ballLabels: !p.ballLabels }), p.ballLabels ? 'On' : 'Off'),
+      }, p.sound > 0 ? 'Вкл' : 'Выкл'),
+      item('swap', 'Для левшей', () => { savePrefs({ leftHanded: !p.leftHanded }); this.placeRails(); }, p.leftHanded ? 'Вкл' : 'Выкл'),
+      room?.kind === 'local' ? item('target', 'Точная наводка', () => {
+        savePrefs({ lastSettings: { ...p.lastSettings, fineAim: !p.lastSettings.fineAim } });
+        this.updateHud();
+      }, p.lastSettings.fineAim ? 'Вкл' : 'Выкл') : '',
+      item('hash', 'Цифры на шарах', () => savePrefs({ ballLabels: !p.ballLabels }), p.ballLabels ? 'Вкл' : 'Выкл'),
+      document.fullscreenEnabled ? item('phone', 'На весь экран', () => {
+        const lock = () => (screen.orientation as unknown as { lock?: (o: string) => Promise<void> })?.lock?.('landscape');
+        void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().then(lock)).catch(() => {});
+      }, document.fullscreenElement ? 'Вкл' : 'Выкл') : '',
       h('div.sep'),
-      playing && this.myChairs().length ? item('flag', 'Concede frame', () => {
+      playing && this.myChairs().length ? item('flag', 'Сдать партию', () => {
         const seat = this.session.room?.kind === 'local' ? m!.frame.turn : this.session.mySides()[0];
-        this.confirmCard('Concede this frame?', `${this.nameOf((1 - seat) as Seat)} will take it.`, 'Concede', () => this.session.send({ t: 'concede', seq: m!.seq, seat }));
+        this.confirmCard('Сдать эту партию?', `Победа достанется сопернику: ${this.nameOf((1 - seat) as Seat)}.`, 'Сдать', () => this.session.send({ t: 'concede', seq: m!.seq, seat }));
       }) : '',
       this.session.isHost && room?.kind === 'online' && room.status === 'playing'
-        ? item('sliders', 'Back to the lobby', () => this.confirmCard('End this match?', 'Everyone goes back to the lobby, where you can change the settings.', 'End match', () => this.session.send({ t: 'toLobby' })))
+        ? item('sliders', 'К настройкам стола', () => this.confirmCard('Закончить матч?', 'Все вернутся к настройкам стола, где можно изменить правила.', 'Закончить', () => this.session.send({ t: 'toLobby' })))
         : '',
-      item('logout', 'Leave table', () => this.confirmCard('Leave the table?', this.session.isHost && room?.kind === 'online' ? 'You are hosting, so the table closes for everyone.' : 'You can rejoin with the same link.', 'Leave', () => this.hooks.leave()), '', true),
-      h('div.credit', {}, 'Made by ', h('a', { href: 'https://github.com/AtharvaLakhe', target: '_blank', rel: 'noopener' }, 'Atharva Lakhe'), ' · ', h('a', { href: REPO_URL, target: '_blank', rel: 'noopener' }, 'Star on GitHub')),
+      item('logout', 'Выйти из-за стола', () => this.confirmCard('Выйти из-за стола?', this.session.isHost && room?.kind === 'online' ? 'Вы хозяин, поэтому стол закроется для всех.' : 'Вернуться можно по той же ссылке.', 'Выйти', () => this.hooks.leave()), '', true),
+      h('div.credit', {}, 'Автор: ', h('a', { href: 'https://github.com/AtharvaLakhe', target: '_blank', rel: 'noopener' }, 'Atharva Lakhe'), ' · ', h('a', { href: REPO_URL, target: '_blank', rel: 'noopener' }, 'GitHub')),
     );
     this.menuEl.hidden = false;
     this.chatEl.hidden = true;
@@ -1187,17 +1260,13 @@ function miniBall(n: number): HTMLElement {
   return el;
 }
 
-function plural(n: number, word: string) {
-  return `${n} ${word}${n === 1 ? '' : 's'}`;
-}
-
 function cap(s: string) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 function spinWords(x: number, y: number): string {
-  if (Math.abs(x) < 0.05 && Math.abs(y) < 0.05) return 'Centre ball';
-  const v = y > 0.15 ? 'top' : y < -0.15 ? 'screw' : '';
-  const s = x > 0.15 ? 'right side' : x < -0.15 ? 'left side' : '';
-  return [v, s].filter(Boolean).join(' and ') || 'Centre ball';
+  if (Math.abs(x) < 0.05 && Math.abs(y) < 0.05) return 'По центру';
+  const v = y > 0.15 ? 'накат' : y < -0.15 ? 'оттяжка' : '';
+  const s = x > 0.15 ? 'правый винт' : x < -0.15 ? 'левый винт' : '';
+  return [v, s].filter(Boolean).join(' и ') || 'По центру';
 }

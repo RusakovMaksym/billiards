@@ -14,9 +14,9 @@ export type BotLevel = 'easy' | 'medium' | 'hard';
 export const BOT_ID = 'bot';
 
 export const BOT_PROFILES: Record<BotLevel, { name: string; avatar: string; cue: string }> = {
-  easy: { name: 'Rookie Rae', avatar: '🐣', cue: 'candy' },
-  medium: { name: 'Club Carlo', avatar: '🦉', cue: 'maple' },
-  hard: { name: 'Pro Petra', avatar: '🦅', cue: 'carbon' },
+  easy: { name: 'Новичок Рая', avatar: '🐣', cue: 'candy' },
+  medium: { name: 'Клубный Карло', avatar: '🦉', cue: 'maple' },
+  hard: { name: 'Профи Петра', avatar: '🦅', cue: 'carbon' },
 };
 
 export interface BotShot {

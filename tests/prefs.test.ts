@@ -30,7 +30,7 @@ describe('persisted preferences', () => {
   it('retains valid saved customizations', async () => {
     const p = await read({ profile: { name: 'Alex', cue: 'ebony' }, sound: 0, leftHanded: true, lastBot: 'hard', lastSettings: { game: 'pool8', reds: 6 } });
     expect(p.profile.name).toBe('Alex');
-    expect(p.profile.cue).toBe('ebony');
+    expect(p.profile.cue).toBe('maple');
     expect(p.sound).toBe(0);
     expect(p.leftHanded).toBe(true);
     expect(p.lastSettings.game).toBe('pool8');

@@ -101,7 +101,7 @@ export class HostRoom {
         this.room.members = this.room.members.filter((x) => x.id !== id);
         this.clearSeat(id);
       }
-      this.broadcast({ t: 'notice', text: `${m.name} left the table.` });
+      this.broadcast({ t: 'notice', text: `${m.name} больше не за столом.` });
       this.pushRoom();
     }
   }
@@ -212,14 +212,14 @@ export class HostRoom {
   private hello(link: Link, clientId: string, profile: Profile) {
     const id = String(clientId).slice(0, 64);
     if ((id === this.room.hostId && !this.localHostLinks.has(link)) || id === BOT_ID) {
-      this.send(link, { t: 'notice', text: 'This player identity is reserved. Reopen the table in a new tab.' });
+      this.send(link, { t: 'notice', text: 'Это место уже занято. Откройте стол в новой вкладке.' });
       link.close();
       return;
     }
     let m = this.member(id);
     if (!m) {
       if (this.room.members.length >= MAX_MEMBERS) {
-        this.send(link, { t: 'notice', text: 'This table is full.' });
+        this.send(link, { t: 'notice', text: 'За этим столом нет мест.' });
         link.close();
         return;
       }
@@ -230,11 +230,11 @@ export class HostRoom {
         const free = this.room.seats.findIndex((s, i) => s === null && i < n);
         if (free !== -1) this.room.seats[free] = id;
       }
-      if (id !== this.room.hostId) this.broadcast({ t: 'notice', text: `${m.name} joined the table.` });
+      if (id !== this.room.hostId) this.broadcast({ t: 'notice', text: `${m.name} теперь за столом.` });
     } else {
       Object.assign(m, cleanProfile(profile));
       m.connected = true;
-      if (id !== this.room.hostId) this.broadcast({ t: 'notice', text: `${m.name} is back.` });
+      if (id !== this.room.hostId) this.broadcast({ t: 'notice', text: `${m.name} снова на связи.` });
     }
     this.links.set(link, id);
     this.send(link, { t: 'welcome', you: id, room: this.room, match: this.match });
@@ -310,7 +310,7 @@ export class HostRoom {
     const need = chairCount(s);
     const seated = this.room.seats.slice(0, need).filter(Boolean).length;
     if (seated < need) {
-      this.broadcast({ t: 'notice', text: `Every chair needs a player: ${seated} of ${need} are taken.` });
+      this.broadcast({ t: 'notice', text: `Нужны все игроки: занято мест ${seated} из ${need}.` });
       return;
     }
     const breaker: Seat = s.mode === 'practice' ? 0 : Math.random() < 0.5 ? 0 : 1;
@@ -382,7 +382,7 @@ export class HostRoom {
 
 function cleanProfile(p: Profile): Profile {
   return {
-    name: String(p?.name ?? 'Player').slice(0, 20).trim() || 'Player',
+    name: String(p?.name ?? 'Игрок').slice(0, 20).trim() || 'Игрок',
     avatar: String(p?.avatar ?? '🎱').slice(0, 8),
     cue: String(p?.cue ?? 'maple').slice(0, 24),
   };

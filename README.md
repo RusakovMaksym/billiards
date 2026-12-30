@@ -1,3 +1,12 @@
+> **Русская версия** игры [Obsidian](https://github.com/AtharvaLakhe/baize-club) (автор Atharva Lakhe, лицензия MIT).
+>
+> **Играть: https://rusakovmaksym.github.io/billiards/**
+>
+> Отличия: русский интерфейс; одинаковые цвета шаров у всех игроков; биток больше не считается сплошным шаром у гостя;
+> ссылки вида `#/t/КОД`, поэтому `dist/` работает из любой папки, в том числе на GitHub Pages.
+>
+> Запуск: `npm ci`, затем `npm run dev`. Сборка: `npm run build`, готовый сайт появится в `dist/`.
+
 <div align="center">
 
 <a href="https://baize-club.vercel.app"><img src="public/og.png" alt="Obsidian club entrance with a live 3D snooker table" width="100%"></a>

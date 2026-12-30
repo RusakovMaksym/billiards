@@ -90,7 +90,7 @@ export function createLocal(profile: Profile, settings: MatchSettings, second?: 
   else if (bot) {
     host.seatLocal([id, null, null, null]);
     host.addBot(bot);
-  } else host.seatLocal([id, 'local-2', null, null], second ?? { name: 'Player 2', avatar: '🐼', cue: 'ebony' });
+  } else host.seatLocal([id, 'local-2', null, null], second ?? { name: 'Игрок 2', avatar: '🐼', cue: 'ebony' });
   const s = attachLocal(host, profile, () => {});
   queueMicrotask(() => host.start());
   return s;
@@ -124,7 +124,7 @@ export async function createOnline(profile: Profile, settings: MatchSettings, sa
     if (signal?.aborted) { host.destroy(); online.close(); signal.throwIfAborted(); }
     return attachLocal(host, profile, () => online.close());
   }
-  throw lastErr ?? new Error('Could not open a table');
+  throw lastErr ?? new Error('Не удалось открыть стол');
 }
 
 export async function joinRoom(code: string, profile: Profile, signal?: AbortSignal): Promise<Session> {

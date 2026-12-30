@@ -21,8 +21,8 @@
   --red-soft: rgba(239, 68, 68, 0.14);
   --amber: #f59e0b;
 
-  --font: 'DM Sans', Arial, sans-serif;
-  --display: Syne, 'Arial Black', sans-serif;
+  --font: 'DM Sans', system-ui, -apple-system, Roboto, Arial, sans-serif;
+  --display: Syne, system-ui, -apple-system, Roboto, Arial, sans-serif;
   --r-sm: 8px;
   --r-md: 12px;
   --r-lg: 18px;

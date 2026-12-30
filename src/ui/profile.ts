@@ -3,7 +3,6 @@
 import { setVolume } from '../audio/sound';
 import { prefs, savePrefs } from '../prefs';
 import { AVATARS } from '../render/themes';
-import { cuePicker } from './cuepreview';
 import { h } from './dom';
 import { icon } from './icons';
 import { mountDialog } from './dialog';
@@ -23,10 +22,10 @@ export function openProfile(opts: { requireName?: boolean; title?: string; done?
   const cancel = () => { close(); opts.onCancel?.(); };
 
   const preview = h('div.avatar.lg', {}, p.profile.avatar);
-  const name = h('input.input', { id: 'profile-name', maxlength: 20, value: p.profile.name, placeholder: 'What should friends call you?', autocomplete: 'nickname' }) as HTMLInputElement;
-  const err = h('small.field-error', { role: 'alert', hidden: true }, 'Add a name so friends know who they are playing.');
+  const name = h('input.input', { id: 'profile-name', maxlength: 20, value: p.profile.name, placeholder: 'Как вас зовут?', autocomplete: 'nickname' }) as HTMLInputElement;
+  const err = h('small.field-error', { role: 'alert', hidden: true }, 'Укажите имя, чтобы друзья знали, с кем играют.');
 
-  const avatars = h('div.avatar-grid', { role: 'group', 'aria-label': 'Picture' });
+  const avatars = h('div.avatar-grid', { role: 'group', 'aria-label': 'Аватар' });
   const paintAvatars = () => {
     avatars.innerHTML = '';
     for (const a of AVATARS) {
@@ -38,20 +37,13 @@ export function openProfile(opts: { requireName?: boolean; title?: string; done?
   };
   paintAvatars();
 
-  const cues = h('div');
-  const paintCues = () => {
-    cues.innerHTML = '';
-    cues.append(cuePicker(prefs().profile.cue, (id) => { savePrefs({ profile: { ...prefs().profile, cue: id } }); paintCues(); opts.onChange?.(); }));
-  };
-  paintCues();
-
   const settings = h('div', { style: 'display:grid;gap:8px' },
-    switchRow('Sound', 'Cue strikes, clacks and pockets.', prefs().sound > 0, (v) => { savePrefs({ sound: v ? 0.8 : 0 }); setVolume(v ? 0.8 : 0); }),
-    switchRow('Left-handed controls', 'Power bar on the right, fine aim on the left.', prefs().leftHanded, (v) => { savePrefs({ leftHanded: v }); opts.onChange?.(); }),
-    switchRow('Numbers on balls', 'Prints each ball’s value on it, for anyone who finds the colours hard to tell apart.', prefs().ballLabels, (v) => savePrefs({ ballLabels: v })),
+    switchRow('Звук', 'Удары кия, стук шаров, лузы.', prefs().sound > 0, (v) => { savePrefs({ sound: v ? 0.8 : 0 }); setVolume(v ? 0.8 : 0); }),
+    switchRow('Для левшей', 'Сила удара справа, точная наводка слева.', prefs().leftHanded, (v) => { savePrefs({ leftHanded: v }); opts.onChange?.(); }),
+    switchRow('Цифры на шарах', 'Для снукера: показывает стоимость шара, если цвета трудно различить.', prefs().ballLabels, (v) => savePrefs({ ballLabels: v })),
   );
 
-  const panes = { look: h('div', { style: 'display:grid;gap:14px' }, avatars, cues), settings };
+  const panes = { look: h('div', { style: 'display:grid;gap:14px' }, avatars), settings };
   const body = h('div', {}, panes.look);
   const tab = (id: keyof typeof panes, label: string) => h('button', {
     type: 'button', role: 'tab', 'aria-selected': String(id === 'look'),
@@ -61,7 +53,7 @@ export function openProfile(opts: { requireName?: boolean; title?: string; done?
       body.replaceChildren(panes[id]);
     },
   }, label);
-  const tabs = h('div.tabs', { role: 'tablist' }, tab('look', 'Picture and cue'), tab('settings', 'Settings'));
+  const tabs = h('div.tabs', { role: 'tablist' }, tab('look', 'Аватар'), tab('settings', 'Настройки'));
 
   const save = () => {
     const n = name.value.trim();
@@ -74,14 +66,14 @@ export function openProfile(opts: { requireName?: boolean; title?: string; done?
 
   scrim.append(h('form.card.panel', { role: 'dialog', 'aria-labelledby': 'profile-title', onsubmit: (e: Event) => { e.preventDefault(); save(); } },
     h('div.card-head', {},
-      h('h2', { id: 'profile-title' }, opts.title ?? 'Your profile'),
-      h('button.icon-btn', { type: 'button', 'aria-label': 'Close', onclick: cancel }, icon('x')),
+      h('h2', { id: 'profile-title' }, opts.title ?? 'Ваш профиль'),
+      h('button.icon-btn', { type: 'button', 'aria-label': 'Закрыть', onclick: cancel }, icon('x')),
     ),
-    h('div.profile-top', {}, preview, h('label.field', { for: 'profile-name' }, h('span', {}, 'Name'), name)),
+    h('div.profile-top', {}, preview, h('label.field', { for: 'profile-name' }, h('span', {}, 'Имя'), name)),
     err,
     tabs,
     body,
-    h('button.btn.btn-gold.btn-lg.btn-block', { type: 'submit' }, opts.done ? 'Continue' : 'Save'),
+    h('button.btn.btn-gold.btn-lg.btn-block', { type: 'submit' }, opts.done ? 'Продолжить' : 'Сохранить'),
   ));
   const close = mountDialog(scrim, cancel);
   return close;
@@ -94,18 +86,18 @@ export function maybeShowHowTo(force = false) {
   const scrim = h('div.scrim', {});
   scrim.append(h('div.card.panel', { role: 'dialog', 'aria-labelledby': 'howto-title' },
     h('div.card-head', {},
-      h('h2', { id: 'howto-title' }, 'How to play'),
-      h('button.icon-btn', { type: 'button', 'aria-label': 'Close', onclick: () => close() }, icon('x')),
+      h('h2', { id: 'howto-title' }, 'Как играть'),
+      h('button.icon-btn', { type: 'button', 'aria-label': 'Закрыть', onclick: () => close() }, icon('x')),
     ),
     h('ol.steps', {},
-      h('li', {}, h('span', {}, h('b', {}, 'Aim'), ' by pointing at the table. Use the ridged wheel (or the arrow keys) for tiny adjustments.')),
-      h('li', {}, h('span', {}, h('b', {}, 'Pull back'), ' on the power bar, or click and drag back on the table, then let go to strike.')),
-      h('li', {}, h('span', {}, h('b', {}, 'Spin'), ': tap the white ball to choose where the tip hits. Low for screw back, high for follow, sides for side.')),
-      h('li', {}, h('span', {}, h('b', {}, 'Ball in hand'), ': drag the cue ball inside the D for snooker, behind the line for a pool break, or anywhere after a pool foul.')),
+      h('li', {}, h('span', {}, h('b', {}, 'Прицельтесь'), ': ведите пальцем по столу, чтобы повернуть кий, или коснитесь нужной точки. Для точной наводки есть рифлёное колесо, его включают в правилах стола.')),
+      h('li', {}, h('span', {}, h('b', {}, 'Ударьте'), ': потяните шкалу силы вниз и отпустите. Чем ниже потянете, тем сильнее удар. Передумали — верните палец вверх.')),
+      h('li', {}, h('span', {}, h('b', {}, 'Закрутите'), ': нажмите на белый шар справа и выберите точку удара. Ниже центра — оттяжка, выше — накат, сбоку — боковой винт.')),
+      h('li', {}, h('span', {}, h('b', {}, 'Биток с руки'), ': перетащите биток. При разбое в пуле — за линию, после фола в пуле — куда угодно, в снукере — в сектор D.')),
     ),
-    h('p', {}, 'Snooker: pot a red, then any colour, and repeat. When the reds are gone, clear the colours in order from yellow to black.'),
-    h('p', {}, '8-ball: your first legal pot, including on the break, assigns solids (1–7) or stripes (9–15). Your group stays yours. Clear it, then sink the 8 to win. Sink it early and you lose.'),
-    h('button.btn.btn-gold.btn-lg.btn-block', { type: 'button', onclick: () => close() }, 'Got it'),
+    h('p', {}, 'Снукер: забейте красный, затем любой цветной, и так по кругу. Когда красные кончатся, забивайте цветные по порядку от жёлтого до чёрного.'),
+    h('p', {}, 'Восьмёрка: первый забитый по правилам шар, даже с разбоя, определяет вашу группу: сплошные (1–7) или полосатые (9–15). Забейте всю группу, затем восьмёрку. Забьёте её раньше — проиграете.'),
+    h('button.btn.btn-gold.btn-lg.btn-block', { type: 'button', onclick: () => close() }, 'Понятно'),
   ));
   const close = mountDialog(scrim, () => close());
 }

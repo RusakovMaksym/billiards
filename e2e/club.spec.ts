@@ -11,67 +11,8 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/');
 });
 
-test('the interactive eight reveals the table and can be restored with the keyboard', async ({ page }) => {
-  const ball = page.getByRole('button', { name: 'Roll the eight to reveal the table', exact: true });
-  await expect(ball).toBeVisible();
-  await ball.focus();
-  await page.keyboard.press('Enter');
-  const reset = page.getByRole('button', { name: 'Bring back the eight', exact: true });
-  await expect(reset).toBeFocused();
-  await expect(page.locator('.table-preview')).toHaveAttribute('data-open', 'true');
-  await reset.press('Enter');
-  await expect(ball).toBeFocused();
-  await expect(page.locator('.table-preview')).toHaveAttribute('data-open', 'false');
-});
-
-test('a horizontal drag rolls the eight away without a second click reversing the reveal', async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  const ball = page.getByRole('button', { name: 'Roll the eight to reveal the table', exact: true });
-  const bounds = await ball.boundingBox();
-  expect(bounds).not.toBeNull();
-  const x = bounds!.x + bounds!.width / 2, y = bounds!.y + bounds!.height / 2;
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x + 110, y + 12, { steps: 8 });
-  await expect.poll(() => ball.evaluate(el => parseFloat(el.style.getPropertyValue('--drag-x')))).toBeGreaterThan(30);
-  await page.mouse.up();
-  await expect(page.locator('.table-preview')).toHaveAttribute('data-open', 'true');
-  await expect(page.getByRole('button', { name: 'Bring back the eight', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Bring back the eight', exact: true }).click();
-  const release = await page.locator('.table-preview').evaluate(el => el.style.getPropertyValue('--release-x'));
-  expect(release).toBe('');
-  await page.getByRole('button', { name: 'Snooker', exact: true }).click();
-  await expect(page.locator('.table-preview')).toHaveAttribute('data-open', 'true');
-});
-
-test('cancelling a drag restores the ball and leaves the next activation usable', async ({ page }) => {
-  const ball = page.getByRole('button', { name: 'Roll the eight to reveal the table', exact: true });
-  const bounds = await ball.boundingBox();
-  const x = bounds!.x + bounds!.width / 2, y = bounds!.y + bounds!.height / 2;
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x + 70, y, { steps: 4 });
-  await ball.dispatchEvent('pointercancel', { pointerId: 1, isPrimary: true });
-  await page.mouse.up();
-  await expect(page.locator('.table-preview')).toHaveAttribute('data-open', 'false');
-  await expect(ball).not.toHaveClass(/dragging/);
-  await ball.click();
-  await expect(page.locator('.table-preview')).toHaveAttribute('data-open', 'true');
-});
-
-test('game and mode selections remain keyboard focused and update the action', async ({ page }) => {
-  await page.getByRole('button', { name: '8-ball pool', exact: true }).click();
-  await expect(page.getByRole('button', { name: '8-ball pool', exact: true })).toBeFocused();
-  await expect(page.getByRole('heading', { name: '8-ball pool', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'The computer', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'The computer', exact: true })).toBeFocused();
-  await page.getByRole('button', { name: 'Hard', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Hard', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByRole('button', { name: 'Play the computer', exact: true })).toBeVisible();
-});
-
 test('profile traps focus after replacing an avatar and restores its trigger on Escape', async ({ page }) => {
-  const trigger = page.getByRole('button', { name: 'Edit your profile' });
+  const trigger = page.getByRole('button', { name: 'Изменить профиль' });
   await trigger.click();
   await page.getByRole('button', { name: '🐼', exact: true }).click();
   await page.keyboard.press('Tab');
@@ -83,55 +24,28 @@ test('profile traps focus after replacing an avatar and restores its trigger on 
 });
 
 test('invalid invites show an inline error and a pending join can be cancelled', async ({ page }) => {
-  await page.getByRole('textbox', { name: 'Table code or invite link' }).fill('abc');
-  await page.getByRole('button', { name: 'Join table', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('six-character');
-  await page.getByRole('textbox', { name: 'Table code or invite link' }).fill('https://example.com/t/ABC234');
-  await page.getByRole('button', { name: 'Join table', exact: true }).click();
-  await page.getByRole('button', { name: 'Back to the club', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'obsidian', exact: true })).toBeVisible();
+  await page.getByRole('textbox', { name: 'Код стола или ссылка' }).fill('abc');
+  await page.getByRole('button', { name: 'Войти', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('из шести символов');
+  await page.getByRole('textbox', { name: 'Код стола или ссылка' }).fill('https://example.com/billiards/#/t/ABC234');
+  await page.getByRole('button', { name: 'Войти', exact: true }).click();
+  await page.getByRole('button', { name: 'На главную', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Бильярд', exact: true })).toBeVisible();
   await expect(page).toHaveURL('/');
 });
 
 test('pass-and-play can concede and start a rematch on one device', async ({ page }) => {
   test.setTimeout(60_000); // Includes software WebGL initialization and several real input round trips.
-  await page.getByRole('button', { name: '8-ball pool', exact: true }).click();
-  await page.getByRole('button', { name: 'Pass-and-play', exact: true }).click();
-  await page.getByRole('button', { name: 'Set up pass-and-play', exact: true }).click();
-  await page.getByRole('textbox', { name: 'Opponent name' }).fill('Sam');
-  await page.getByRole('button', { name: 'Start pass-and-play', exact: true }).click();
-  await page.getByRole('region', { name: 'Scoreboard' }).waitFor();
-  await page.getByRole('button', { name: 'Menu', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Concede frame' }).click();
-  await expect(page.getByRole('button', { name: 'Concede', exact: true })).toBeFocused();
-  await page.getByRole('button', { name: 'Concede', exact: true }).click();
-  await page.getByRole('button', { name: 'Rematch', exact: true }).click();
+  await page.getByRole('button', { name: 'На одном телефоне', exact: true }).click();
+  await page.getByRole('region', { name: 'Счёт' }).waitFor();
+  await page.getByRole('button', { name: 'Меню', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Сдать партию' }).click();
+  await expect(page.getByRole('button', { name: 'Сдать', exact: true })).toBeFocused();
+  await page.getByRole('button', { name: 'Сдать', exact: true }).click();
+  await page.getByRole('button', { name: 'Реванш', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'Scoreboard' })).toContainText('Frame 1');
+  await expect(page.getByRole('region', { name: 'Счёт' })).toContainText('Партия 1');
   await expect(page.locator('.score')).toHaveText(['0', '0']);
-});
-
-test('practice starts in both games', async ({ page }) => {
-  test.setTimeout(60_000); // Builds two complete WebGL rooms on CPU-only runners.
-  for (const game of ['Snooker', '8-ball pool']) {
-    await page.goto('/');
-    await page.getByRole('button', { name: game, exact: true }).click();
-    await page.getByRole('button', { name: 'Solo practice', exact: true }).click();
-    await page.getByRole('button', { name: 'Start practising', exact: true }).click();
-    await expect(page.locator('canvas.table')).toHaveAttribute('aria-label', game === 'Snooker' ? 'Snooker table' : '8-ball pool table');
-    await expect(page.locator('.room-kind')).toContainText('Solo practice');
-  }
-});
-
-test('reduced motion starts with a paused preview and supports a static game switch', async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.reload();
-  await page.getByRole('button', { name: 'Roll the eight to reveal the table', exact: true }).click();
-  await expect(page.locator('.ball-gate')).toHaveCSS('animation-name', 'none');
-  await expect(page.getByRole('button', { name: 'Play table preview', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await page.getByRole('button', { name: '8-ball pool', exact: true }).click();
-  await expect(page.getByRole('heading', { name: '8-ball pool', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Play table preview', exact: true })).toBeVisible();
 });
 
 test('switching games releases the previous table graphics', async ({ page }) => {
@@ -156,6 +70,32 @@ test('switching games releases the previous table graphics', async ({ page }) =>
   });
   expect(counts[2]).toBe(counts[0]);
   expect(counts[4]).toBe(counts[0]);
+});
+
+test('balls take the colours of the current rack, not of an earlier one', async ({ page }) => {
+  // The lobby preview is shuffled separately in each browser. If its colours stick, two players
+  // see different balls in the same places.
+  const same = await page.evaluate(async () => {
+    const { Renderer3D } = await import('/src/render/renderer3d.ts');
+    const { DEFAULT_SETTINGS, tableFor, rack } = await import('/src/core/rules.ts');
+    const settings = { ...DEFAULT_SETTINGS, game: 'pool8' as const };
+    const table = tableFor(settings);
+    const match = rack(settings, table);
+    // Same ids, every number moved along by one.
+    const lobby = match.map((b, i) => (i === 0 ? b : { ...b, n: match[(i % 15) + 1].n }));
+    const colours = (racks: Array<typeof match>) => {
+      const canvas = document.createElement('canvas');
+      canvas.style.cssText = 'position:fixed;left:-2000px;width:600px;height:300px';
+      document.body.append(canvas);
+      const r: any = new Renderer3D(canvas, table, 'tournament');
+      for (const balls of racks) r.draw({ balls, pots: [], now: performance.now(), cue: null, guide: null, placing: null, labels: false, orient: () => [1, 0, 0, 0, 1, 0, 0, 0, 1], moving: false });
+      const ok = racks.at(-1)!.every((b) => r.ballMeshes.get(b.id).material === r.materials.get(b.kind === 'pool' ? `pool:${b.n}` : 'cue:0'));
+      r.dispose(); canvas.remove();
+      return ok;
+    };
+    return colours([lobby, match]);
+  });
+  expect(same).toBe(true);
 });
 
 test('the shot clock accounts for time spent replaying the shot', async ({ page }) => {
@@ -195,22 +135,40 @@ test('the club remains usable when WebGL is unavailable', async ({ page }) => {
     } as typeof getContext;
   });
   await page.reload();
-  await page.getByRole('button', { name: 'Roll the eight to reveal the table', exact: true }).click();
-  await expect(page.locator('.preview-fallback')).toBeVisible();
-  await page.getByRole('button', { name: 'Solo practice', exact: true }).click();
-  await page.getByRole('button', { name: 'Start practising', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('WebGL support');
+  await page.getByRole('button', { name: 'Тренировка', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('Не удалось запустить 3D-стол');
 });
 
-for (const width of [375, 768, 1024, 1440]) {
-  test(`home controls fit a ${width}px viewport`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 900 });
-    await page.getByRole('button', { name: 'Join table', exact: true }).scrollIntoViewIfNeeded();
-    const fits = await page.locator('.site').evaluate((el) => el.scrollWidth <= el.clientWidth);
-    expect(fits).toBe(true);
-    await expect(page.getByRole('button', { name: 'Join table', exact: true })).toBeVisible();
+for (const [width, height] of [[844, 390], [667, 375], [375, 667], [1440, 900]]) {
+  test(`the whole menu fits a ${width}x${height} screen without scrolling`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await expect(page.getByRole('button', { name: 'Создать стол', exact: true })).toBeVisible();
+    expect(await page.locator('.home').evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
   });
 }
+
+test('rules picked on the front page carry into the game', async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.getByRole('button', { name: 'Настройки', exact: true }).click();
+  await page.getByRole('switch', { name: 'Колесо наводки' }).uncheck();
+  await page.getByText('Ещё', { exact: true }).click();
+  await page.getByRole('button', { name: 'Снукер', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Снукер', exact: true })).toBeFocused();
+  await page.getByRole('button', { name: 'Закрыть', exact: true }).click();
+  await page.getByRole('button', { name: 'Тренировка', exact: true }).click();
+  await expect(page.locator('canvas.table')).toHaveAttribute('aria-label', 'Стол для снукера');
+  await expect(page.locator('.wheel')).toBeHidden();
+});
+
+test('going online needs a name, playing here does not', async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.getByRole('textbox', { name: 'Ваше имя' }).fill('');
+  await page.getByRole('button', { name: 'Создать стол', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('Введите имя');
+  await page.getByRole('button', { name: 'Компьютер', exact: true }).click();
+  await page.getByRole('button', { name: 'Легко', exact: true }).click();
+  await page.getByRole('region', { name: 'Счёт' }).waitFor();
+});
 
 test('the landscape lobby keeps its content and start action accessible', async ({ page }) => {
   for (const viewport of [{ width: 844, height: 390 }, { width: 667, height: 375 }]) {
@@ -234,8 +192,96 @@ test('the landscape lobby keeps its content and start action accessible', async 
     const start = await page.locator('.lobby-foot button').boundingBox();
     expect(content!.height).toBeGreaterThan(80);
     expect(start!.y + start!.height).toBeLessThan(viewport.height);
-    await page.getByRole('tab', { name: 'House rules', exact: true }).click();
-    await page.getByText('Marbles', { exact: true }).scrollIntoViewIfNeeded();
-    await expect(page.getByText('Marbles', { exact: true })).toBeVisible();
+    await page.getByRole('tab', { name: 'Правила стола', exact: true }).click();
+    if (viewport.width === 844) await page.getByText('Ещё', { exact: true }).click();
+    await page.getByText('Мини-шары', { exact: true }).scrollIntoViewIfNeeded();
+    await expect(page.getByText('Мини-шары', { exact: true })).toBeVisible();
   }
+});
+
+test.describe('on a phone', () => {
+  test.use({ hasTouch: true });
+  for (const [width, height, share] of [[844, 390, .62], [740, 340, .6]]) {
+    test(`the table fills a ${width}x${height} screen and touch turns the cue`, async ({ page }) => {
+      test.setTimeout(60_000);
+      await page.setViewportSize({ width, height });
+      await page.evaluate(async () => {
+        const { createLocal } = await import('/src/net/session.ts');
+        const { GameView } = await import('/src/ui/game.ts');
+        const { DEFAULT_SETTINGS } = await import('/src/core/rules.ts');
+        const session = createLocal({ name: 'Alex', avatar: '🦉', cue: 'maple' }, { ...DEFAULT_SETTINGS, game: 'pool8', mode: 'practice' });
+        const view = new GameView(session, { leave() {} });
+        document.querySelector('#app')!.replaceChildren();
+        view.mount(document.querySelector('#app')!);
+        (window as any).view = view;
+      });
+      await page.waitForFunction(() => (window as any).view.canShoot());
+      const at = (x: number, y: number) => page.evaluate(([x, y]) => (window as any).view.renderer.toScreen(x, y), [x, y]);
+      const table = await page.evaluate(() => { const t = (window as any).view.table; return { L: t.L, W: t.W }; });
+      const a = await at(0, 0), b = await at(table.L, table.W);
+      // The playing surface alone, along the screen's tight side.
+      expect(width > height ? Math.abs(b.y - a.y) / height : Math.abs(b.x - a.x) / width).toBeGreaterThan(share);
+      for (const rail of ['.power', '.wheel', '.rail .spin']) {
+        const box = (await page.locator(rail).boundingBox())!;
+        expect(box.y).toBeGreaterThanOrEqual(0);
+        expect(box.y + box.height).toBeLessThanOrEqual(height);
+      }
+      const angle = () => page.evaluate(() => Math.atan2((window as any).view.dy, (window as any).view.dx));
+      const cdp = await page.context().newCDPSession(page);
+      const touch = (type: string, p?: { x: number; y: number }) => cdp.send('Input.dispatchTouchEvent', { type: type as any, touchPoints: p ? [p] : [] });
+      // A tap points at the spot.
+      const spot = await at(table.L * .7, table.W * .2);
+      await touch('touchStart', spot); await touch('touchEnd');
+      const cue = await page.evaluate(() => (window as any).view.cuePos());
+      expect(await angle()).toBeCloseTo(Math.atan2(table.W * .2 - cue.y, table.L * .7 - cue.x), 1);
+      // A drag that starts elsewhere turns the cue from where it was instead of jumping to the finger.
+      const before = await angle();
+      const from = await at(table.L * .6, table.W * .8), to = await at(table.L * .6, table.W * .9);
+      await touch('touchStart', from);
+      for (let i = 1; i <= 10; i++) await touch('touchMove', { x: from.x + (to.x - from.x) * i / 10, y: from.y + (to.y - from.y) * i / 10 });
+      await touch('touchEnd');
+      const turned = await angle() - before;
+      expect(turned).toBeGreaterThan(.01);
+      expect(turned).toBeLessThan(.25);
+      // However hard you drag on the table, nothing is struck: that is what the power bar is for.
+      expect(await page.evaluate(() => { const v = (window as any).view; return v.canShoot() && v.pull === 0 && !v.strike; })).toBe(true);
+      const bar = (await page.locator('.power').boundingBox())!;
+      const px = bar.x + bar.width / 2;
+      // A tap on the bar, or a pull taken back, does not strike either.
+      await touch('touchStart', { x: px, y: bar.y + bar.height * .8 }); await touch('touchEnd');
+      await touch('touchStart', { x: px, y: bar.y + 40 }); await touch('touchMove', { x: px, y: bar.y + 160 });
+      expect(await page.evaluate(() => (window as any).view.pull)).toBeGreaterThan(.3);
+      await touch('touchMove', { x: px, y: bar.y + 40 }); await touch('touchEnd');
+      expect(await page.evaluate(() => (window as any).view.canShoot())).toBe(true);
+      await touch('touchStart', { x: px, y: bar.y + 40 }); await touch('touchMove', { x: px, y: bar.y + 160 }); await touch('touchEnd');
+      await page.waitForFunction(() => !(window as any).view.canShoot());
+      // The picture holds perfectly still while the balls fly.
+      const views = await page.evaluate(async () => {
+        const cam = (window as any).view.renderer.camera, seen = new Set<string>();
+        for (let i = 0; i < 40; i++) { await new Promise(requestAnimationFrame); seen.add([...cam.position.toArray(), cam.fov].join()); }
+        return seen.size;
+      });
+      expect(views).toBe(1);
+    });
+  }
+
+  test('held upright it asks to be turned; the wheel follows the match rule', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 700 });
+    await page.evaluate(async () => {
+      const { createLocal } = await import('/src/net/session.ts');
+      const { GameView } = await import('/src/ui/game.ts');
+      const { DEFAULT_SETTINGS } = await import('/src/core/rules.ts');
+      const { savePrefs } = await import('/src/prefs.ts');
+      const settings = { ...DEFAULT_SETTINGS, game: 'pool8' as const, mode: 'practice' as const, fineAim: false };
+      savePrefs({ lastSettings: settings });
+      const view = new GameView(createLocal({ name: 'Alex', avatar: '🦉', cue: 'maple' }, settings), { leave() {} });
+      document.querySelector('#app')!.replaceChildren();
+      view.mount(document.querySelector('#app')!);
+    });
+    await expect(page.locator('.rotate')).toBeVisible();
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect(page.locator('.rotate')).toBeHidden();
+    await expect(page.locator('.spin').first()).toBeVisible();
+    await expect(page.locator('.wheel')).toBeHidden();
+  });
 });

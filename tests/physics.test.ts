@@ -93,7 +93,7 @@ describe('pockets', () => {
     for (const game of ['snooker', 'pool8'] as const) {
       const t = buildTable(undefined, game);
       const pk = t.pockets[1]; // top-right corner
-      const w = makeWorld(t, [ball(0, 'cue', t.L / 2, t.W / 2), ball(1, 'red', pk.mx - pk.nx * 2, pk.my - pk.ny * 2)]);
+      const w = makeWorld(t, [ball(0, 'cue', t.L / 2, t.W / 2), ball(1, 'red', pk.hx - pk.nx * pk.hr * 0.4, pk.hy - pk.ny * pk.hr * 0.4)]);
       step(w);
       expect(w.balls[1].on).toBe(false);
     }

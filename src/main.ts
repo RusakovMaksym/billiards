@@ -21,14 +21,17 @@ function clear() {
   app.innerHTML = '';
 }
 
+/** Routes live in the hash (#/t/CODE), so the game works from any folder on a static host. */
+const urlFor = (path: string) => location.pathname + (path === '/' ? '' : `#${path}`);
+
 function go(path: string) {
-  if (location.pathname !== path) history.pushState(null, '', path);
+  if (location.hash !== (path === '/' ? '' : `#${path}`)) history.pushState(null, '', urlFor(path));
   route();
 }
 
 function home(notice?: string) {
   clear();
-  if (location.pathname !== '/') history.replaceState(null, '', '/');
+  if (location.hash) history.replaceState(null, '', urlFor('/'));
   teardown = renderHome(app, {
     host: () => void hostTable(),
     join: (code) => go(`/t/${code}`),
@@ -51,7 +54,7 @@ function play(session: Session, code?: string) {
     reconnect: code ? () => { session.leave(); void joinTable(code); } : undefined,
   }); } catch {
     session.leave();
-    home('The 3D table could not start. Enable hardware acceleration or try a browser with WebGL support.');
+    home('Не удалось запустить 3D-стол. Включите аппаратное ускорение или откройте игру в другом браузере.');
     return;
   }
   view.mount(app);
@@ -68,28 +71,28 @@ function connecting(text: string) {
   clear();
   const controller = new AbortController();
   teardown = () => controller.abort();
-  const el = h('div.connect', {}, h('div.card.panel', { role: 'status', style: 'justify-items:center;text-align:center' }, h('div.spinner'), h('h2', {}, text), h('p', {}, 'Connecting to your private table.'), h('button.btn.btn-ghost', { type: 'button', onclick: () => go('/') }, 'Back to the club')));
+  const el = h('div.connect', {}, h('div.card.panel', { role: 'status', style: 'justify-items:center;text-align:center' }, h('div.spinner'), h('h2', {}, text), h('p', {}, 'Подключаемся к столу.'), h('button.btn.btn-ghost', { type: 'button', onclick: () => go('/') }, 'На главную')));
   app.append(el);
   return { id: navigation, signal: controller.signal };
 }
 
 async function hostTable(saved?: SavedTable) {
-  const attempt = connecting(saved ? 'Reopening your table…' : 'Opening your table…');
+  const attempt = connecting(saved ? 'Возвращаем ваш стол…' : 'Открываем стол…');
   try {
     const settings = { ...(saved?.room.settings ?? prefs().lastSettings), mode: 'match' as const };
     const s = await createOnline(profileForWire(), settings, saved, attempt.signal);
     if (attempt.id !== navigation) { s.leave(); return; }
-    history.replaceState(null, '', `/t/${s.host!.room.code}`);
+    history.replaceState(null, '', urlFor(`/t/${s.host!.room.code}`));
     play(s);
   } catch {
     if (attempt.id !== navigation) return;
     try { sessionStorage.removeItem('baize.hosting'); } catch { /* storage blocked */ }
-    home('Could not open a table. Check your connection and try again.');
+    home('Не удалось открыть стол. Проверьте интернет и попробуйте снова.');
   }
 }
 
 async function joinTable(code: string) {
-  const attempt = connecting(`Finding table ${code}…`);
+  const attempt = connecting(`Ищем стол ${code}…`);
   try {
     const s = await joinRoom(code, profileForWire(), attempt.signal);
     if (attempt.id !== navigation) { s.leave(); return; }
@@ -97,21 +100,21 @@ async function joinTable(code: string) {
   } catch (e) {
     if (attempt.id !== navigation) return;
     const msg = (e as Error).message === 'not-found'
-      ? `No table with the code ${code} is open. Check the code, or ask your friend to send the link again.`
-      : `Could not reach table ${code}. Check your connection and try again.`;
+      ? `Стол с кодом ${code} не найден. Проверьте код или попросите друга прислать ссылку ещё раз.`
+      : `Не удалось подключиться к столу ${code}. Проверьте интернет и попробуйте снова.`;
     home(msg);
   }
 }
 
 function askName(then: () => void) {
-  const path = location.pathname;
+  const path = location.hash.slice(1);
   home();
-  history.replaceState(null, '', path);
-  openProfile({ requireName: true, title: 'Pull up a chair', done: then, onCancel: () => go('/') });
+  history.replaceState(null, '', urlFor(path));
+  openProfile({ requireName: true, title: 'Присаживайтесь', done: then, onCancel: () => go('/') });
 }
 
 function route() {
-  const m = location.pathname.match(/^\/t\/([A-Za-z0-9]{6})\/?$/);
+  const m = location.hash.match(/^#\/t\/([A-Za-z0-9]{6})\/?$/);
   if (!m) return home();
   const code = normalizeCode(m[1]);
   let saved: SavedTable | null = null;

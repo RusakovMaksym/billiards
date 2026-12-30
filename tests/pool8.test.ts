@@ -107,4 +107,9 @@ describe('8-ball', () => {
     expect(n.frame.balls[eight].on).toBe(true);
     expect(n.frame.pool!.broken).toBe(true);
   });
+
+  it('keeps the cue ball out of both groups after a trip over the network', () => {
+    expect(groupOf(undefined)).toBe(null);
+    expect(groupOf(null)).toBe(null);
+  });
 });

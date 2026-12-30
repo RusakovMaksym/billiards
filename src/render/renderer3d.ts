@@ -10,16 +10,17 @@ import type { AimPrediction } from '../core/aim';
 import type { Ball } from '../core/physics';
 import type { AimGuide } from '../core/rules';
 import type { TableGeometry } from '../core/table';
-import { BALL_COLORS, cueSkin, poolColor, tableTheme, type TableTheme } from './themes';
-import type { HandZone } from '../core/table';
+import { paintCue } from './cue';
+import { BALL_COLORS, poolColor, tableTheme, type TableTheme } from './themes';
+import { CUSHION, RAIL, RIM, type HandZone } from '../core/table';
 
 const M = 0.001;
-const RAIL = 165;
-const CUSHION = 46;
 const CUSHION_H = 0.037;
 const RAIL_TOP = 0.044;
 export const MAX_PULL_MM = 300;
 const CUE_LEN = 1.45;
+// Seen straight from above, through a long lens: no tilt and next to no perspective.
+const FOV = 6;
 const CUE_ELEV = 0.1; // radians the butt is raised
 
 export type CameraMode = 'overview' | 'orbit';
@@ -44,7 +45,7 @@ export interface Frame {
   pots: PotAnim[];
   now: number;
   cue: CueDraw | null;
-  guide: { mode: AimGuide; from: { x: number; y: number }; dx: number; dy: number; pred: AimPrediction } | null;
+  guide: { mode: AimGuide; from: { x: number; y: number }; dx: number; dy: number; pred: AimPrediction; /** Ball that must not be hit first. */ wrong: number | null } | null;
   placing: { valid: boolean; zone: HandZone } | null;
   labels: boolean;
   /** Orientation matrix per ball id. */
@@ -59,7 +60,7 @@ export class Renderer3D {
   readonly gl: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private environment: THREE.WebGLRenderTarget;
-  private camera = new THREE.PerspectiveCamera(32, 1, 0.05, 50);
+  private camera = new THREE.PerspectiveCamera(FOV, 1, 0.05, 50);
   private tableGroup = new THREE.Group();
   private ballGroup = new THREE.Group();
   private guideGroup = new THREE.Group();
@@ -80,26 +81,37 @@ export class Renderer3D {
   private ballMeshes = new Map<number, THREE.Mesh>();
   private shadowMeshes = new Map<number, THREE.Mesh>();
   private materials = new Map<string, THREE.MeshPhysicalMaterial>();
-  private labelsOn = false;
   private cueMeshes = new Map<string, THREE.Mesh>();
   private ribbons: THREE.Mesh[] = [];
   private ghost!: THREE.Mesh;
   private ghostRing!: THREE.Mesh;
+  private cross!: THREE.Mesh;
   private dMesh!: THREE.Mesh;
   private placeRing!: THREE.Mesh;
   private shadowTex = blobTexture();
   private glowTex = glowTexture();
-  private shake = 0;
-  private punch = 0;
+  private pocketTex = pocketTexture();
+  // Effects are pooled. Creating and disposing a material per impact makes three.js drop its shader
+  // program and compile it again on the next hard hit: a visible freeze on phones.
   private flashes: Array<{ sprite: THREE.Sprite; t0: number; life: number; size: number }> = [];
-  private puffs: Array<{ points: THREE.Points; vel: Float32Array; t0: number; life: number }> = [];
+  private puffs: Array<{ points: THREE.Points; vel: Float32Array; count: number; t0: number; life: number }> = [];
+  private nextFlash = 0;
+  private nextPuff = 0;
+  private warm = false;
+  // Phones: fewer pixels and a smaller shadow map; the resolution drops further if frames run long.
+  private readonly phone = matchMedia('(pointer: coarse)').matches;
+  private ratio = Math.min(window.devicePixelRatio || 1, 2);
+  private slowFrames = 0;
+  private movingFrames = 0;
+  private lastKey = '';
+  private wasBusy = false;
   private trailMats = new Map<string, THREE.MeshBasicMaterial>();
   private trails = new Map<number, THREE.Mesh[]>();
   private fxGroup = new THREE.Group();
 
   constructor(readonly canvas: HTMLCanvasElement, public table: TableGeometry, themeId: string) {
     this.gl = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
-    this.gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.gl.setPixelRatio(this.ratio);
     this.gl.outputColorSpace = THREE.SRGBColorSpace;
     this.gl.toneMapping = THREE.ACESFilmicToneMapping;
     this.gl.toneMappingExposure = 0.92;
@@ -118,6 +130,7 @@ export class Renderer3D {
     this.addLights();
     this.scene.add(this.tableGroup, this.ballGroup, this.guideGroup, this.fxGroup);
     this.buildGuides();
+    this.buildFx();
     this.rebuild();
   }
 
@@ -131,6 +144,7 @@ export class Renderer3D {
     this.environment.dispose();
     this.shadowTex.dispose();
     this.glowTex.dispose();
+    this.pocketTex.dispose();
     this.scene.clear();
     this.materials.clear();
     this.trailMats.clear();
@@ -170,6 +184,7 @@ export class Renderer3D {
     this.overviewPose = this.fitOverview(aw, ah);
     if (!this.pose || this.mode === 'overview') this.pose = clonePose(this.overviewPose);
     this.applyPose(this.pose);
+    this.lastKey = '';
   }
 
   // -------------------------------------------------------------------------------------------
@@ -201,9 +216,12 @@ export class Renderer3D {
     const W = (this.table.W + RAIL * 2) * M;
     const extW = this.portrait ? W : L;
     const extH = this.portrait ? L : W;
-    const s = Math.min(aw / extW, ah / extH) * 0.97;
-    const fov = THREE.MathUtils.degToRad(this.camera.fov);
-    const H = (this.h / (2 * s * Math.tan(fov / 2))) * 1.02;
+    const s = Math.min(aw / extW, ah / extH);
+    const fov = THREE.MathUtils.degToRad(FOV);
+    const H = this.h / (2 * s * Math.tan(fov / 2));
+    this.camera.near = Math.max(0.05, H - 2);
+    this.camera.far = H + 2;
+    this.camera.updateProjectionMatrix();
     const right = this.portrait ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0);
     const up = this.portrait ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, -1);
     const dxp = this.pad.left + aw / 2 - this.w / 2;
@@ -211,11 +229,7 @@ export class Renderer3D {
     const target = new THREE.Vector3()
       .addScaledVector(right, -dxp / s)
       .addScaledVector(up, dyp / s);
-    // A slight tilt, as if seen from a high gantry at the baulk side, so balls read as spheres.
-    const tilt = 0.2;
-    const pos = target.clone()
-      .addScaledVector(new THREE.Vector3(0, 1, 0), H * Math.cos(tilt))
-      .addScaledVector(up, -H * Math.sin(tilt));
+    const pos = target.clone().addScaledVector(new THREE.Vector3(0, 1, 0), H);
     return { pos, target, up };
   }
 
@@ -252,30 +266,13 @@ export class Renderer3D {
     this.pose.target.lerp(want.target, k);
     this.pose.up.lerp(want.up, k).normalize();
     this.applyPose(this.pose);
-    // Impact shake and a small zoom punch.
-    if (this.shake > 0.002) {
-      const a = this.shake * 0.014;
-      this.camera.position.add(new THREE.Vector3((Math.random() - 0.5) * a, (Math.random() - 0.5) * a, (Math.random() - 0.5) * a));
-      this.camera.updateMatrixWorld();
-    }
-    this.shake *= Math.exp(-dt * 9);
-    if (Math.abs(this.punch) > 0.001) {
-      this.camera.fov = 32 - this.punch * 2.2;
-      this.camera.updateProjectionMatrix();
-      this.punch *= Math.exp(-dt * 7);
-    } else if (this.camera.fov !== 32) {
-      this.camera.fov = 32;
-      this.camera.updateProjectionMatrix();
-    }
   }
 
   // -------------------------------------------------------------------------------------------
   // Impact effects
 
-  /** The cue meets the ball: chalk, shake and a zoom punch scaled by power. */
+  /** The cue meets the ball: a puff of chalk scaled by power. */
   strikeFx(x: number, y: number, dx: number, dy: number, power: number) {
-    this.shake = Math.min(1.2, this.shake + 0.15 + power * 0.85);
-    this.punch = Math.min(1, this.punch + power * 0.9);
     const R = this.table.R;
     const p = this.v(x - dx * R, y - dy * R, R * M);
     this.puff(p, new THREE.Vector3(-dx, 0.35, -dy), 0x6f9fe6, 26 + Math.round(power * 30), 0.25 + power * 0.6, 520);
@@ -287,88 +284,112 @@ export class Renderer3D {
     if (kind === 'ball' && speed > 500) {
       const k = Math.min(1, speed / 5000);
       this.flash(this.v(x, y, R * M), 0.02 + k * 0.07, 120 + k * 120);
-      this.shake = Math.min(1.2, this.shake + k * k * 0.6);
       if (speed > 2500) this.puff(this.v(x, y, R * M), new THREE.Vector3(0, 0.6, 0), 0xfff4dc, 18, 0.3 + k * 0.4, 380);
     } else if (kind === 'cushion' && speed > 1400) {
       const k = Math.min(1, speed / 5000);
       this.puff(this.v(x, y, 0.004), new THREE.Vector3(0, 0.5, 0), 0xe8dcc4, 12, 0.15 + k * 0.3, 420);
-      this.shake = Math.min(1.2, this.shake + k * 0.15);
-    } else if (kind === 'pot') {
-      this.shake = Math.min(1.2, this.shake + 0.12);
+    }
+  }
+
+  private buildFx() {
+    for (let i = 0; i < FLASHES; i++) {
+      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowTex, color: 0xfff1d6, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+      sprite.visible = false;
+      this.fxGroup.add(sprite);
+      this.flashes.push({ sprite, t0: 0, life: 1, size: 0 });
+    }
+    for (let i = 0; i < PUFFS; i++) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(PUFF_MAX * 3), 3));
+      const points = new THREE.Points(geo, new THREE.PointsMaterial({ size: 0.007, transparent: true, opacity: 0.9, depthWrite: false, map: this.glowTex, sizeAttenuation: true }));
+      points.visible = false;
+      points.frustumCulled = false;
+      this.fxGroup.add(points);
+      this.puffs.push({ points, vel: new Float32Array(PUFF_MAX * 3), count: 0, t0: 0, life: 1 });
     }
   }
 
   private flash(at: THREE.Vector3, size: number, life: number) {
-    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowTex, color: 0xfff1d6, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
-    sprite.position.copy(at);
-    sprite.scale.setScalar(size);
-    this.fxGroup.add(sprite);
-    this.flashes.push({ sprite, t0: performance.now(), life, size });
+    const f = this.flashes[this.nextFlash];
+    this.nextFlash = (this.nextFlash + 1) % FLASHES;
+    f.sprite.position.copy(at);
+    f.sprite.scale.setScalar(size);
+    f.sprite.visible = true;
+    f.t0 = performance.now(); f.life = life; f.size = size;
   }
 
   private puff(at: THREE.Vector3, dir: THREE.Vector3, color: number, count: number, speed: number, life: number) {
-    const pos = new Float32Array(count * 3);
-    const vel = new Float32Array(count * 3);
-    for (let i = 0; i < count; i++) {
-      pos[i * 3] = at.x; pos[i * 3 + 1] = at.y; pos[i * 3 + 2] = at.z;
-      const r = () => (Math.random() - 0.5) * 2;
-      vel[i * 3] = (dir.x + r() * 0.8) * speed * Math.random();
-      vel[i * 3 + 1] = (dir.y + Math.random() * 0.6) * speed * Math.random();
-      vel[i * 3 + 2] = (dir.z + r() * 0.8) * speed * Math.random();
+    const p = this.puffs[this.nextPuff];
+    this.nextPuff = (this.nextPuff + 1) % PUFFS;
+    p.count = Math.min(PUFF_MAX, count);
+    const pos = (p.points.geometry.getAttribute('position') as THREE.BufferAttribute).array as Float32Array;
+    const r = () => (Math.random() - 0.5) * 2;
+    for (let i = 0; i < p.count * 3; i += 3) {
+      pos[i] = at.x; pos[i + 1] = at.y; pos[i + 2] = at.z;
+      p.vel[i] = (dir.x + r() * 0.8) * speed * Math.random();
+      p.vel[i + 1] = (dir.y + Math.random() * 0.6) * speed * Math.random();
+      p.vel[i + 2] = (dir.z + r() * 0.8) * speed * Math.random();
     }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    const mat = new THREE.PointsMaterial({ color, size: 0.007, transparent: true, opacity: 0.9, depthWrite: false, map: this.glowTex, sizeAttenuation: true });
-    const points = new THREE.Points(geo, mat);
-    this.fxGroup.add(points);
-    this.puffs.push({ points, vel, t0: performance.now(), life });
+    p.points.geometry.setDrawRange(0, p.count);
+    (p.points.material as THREE.PointsMaterial).color.setHex(color);
+    p.points.visible = true;
+    p.t0 = performance.now(); p.life = life;
   }
 
   private updateFx(now: number, dt: number) {
-    this.flashes = this.flashes.filter((f) => {
-      const k = (now - f.t0) / f.life;
-      if (k >= 1) { this.fxGroup.remove(f.sprite); f.sprite.material.dispose(); return false; }
+    for (const f of this.flashes) {
+      if (!f.sprite.visible) continue;
+      const k = Math.max(0, (now - f.t0) / f.life);
+      if (k >= 1) { f.sprite.visible = false; continue; }
       f.sprite.scale.setScalar(f.size * (1 + k * 1.5));
       f.sprite.material.opacity = (1 - k) * (1 - k);
-      return true;
-    });
-    this.puffs = this.puffs.filter((p) => {
-      const k = (now - p.t0) / p.life;
-      const mat = p.points.material as THREE.PointsMaterial;
-      if (k >= 1) { this.fxGroup.remove(p.points); p.points.geometry.dispose(); mat.dispose(); return false; }
+    }
+    for (const p of this.puffs) {
+      if (!p.points.visible) continue;
+      const k = Math.max(0, (now - p.t0) / p.life);
+      if (k >= 1) { p.points.visible = false; continue; }
       const pos = p.points.geometry.getAttribute('position') as THREE.BufferAttribute;
       const arr = pos.array as Float32Array;
-      for (let i = 0; i < arr.length; i += 3) {
+      for (let i = 0; i < p.count * 3; i += 3) {
         arr[i] += p.vel[i] * dt;
         arr[i + 1] = Math.max(0.002, arr[i + 1] + p.vel[i + 1] * dt);
         arr[i + 2] += p.vel[i + 2] * dt;
         p.vel[i] *= 0.9; p.vel[i + 1] = p.vel[i + 1] * 0.9 - 0.6 * dt; p.vel[i + 2] *= 0.9;
       }
       pos.needsUpdate = true;
-      mat.opacity = 0.9 * (1 - k);
-      return true;
-    });
+      (p.points.material as THREE.PointsMaterial).opacity = 0.9 * (1 - k);
+    }
   }
 
-  /** Faint ghosts behind fast balls, so speed reads at a glance. */
-  private trail(b: Ball, show: boolean) {
+  private ghostsOf(b: Ball): THREE.Mesh[] {
     let ghosts = this.trails.get(b.id);
-    const speed = Math.hypot(b.vx, b.vy);
-    if (!show || speed < 1300) { ghosts?.forEach((g) => (g.visible = false)); return; }
     if (!ghosts) {
-      ghosts = [0, 1, 2, 3].map((i) => {
-        const key = `${b.kind}${b.n ?? ''}:${i}`;
-        let mat = this.trailMats.get(key);
-        if (!mat) {
-          mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(b.kind === 'pool' ? poolColor(b.n ?? 1) : BALL_COLORS[b.kind].base), transparent: true, depthWrite: false, opacity: 0 });
-          this.trailMats.set(key, mat);
-        }
-        const g = new THREE.Mesh(this.ballGeo, mat);
+      ghosts = [0, 1, 2, 3].map(() => {
+        const g = new THREE.Mesh(this.ballGeo);
+        g.visible = false;
         this.ballGroup.add(g);
         return g;
       });
       this.trails.set(b.id, ghosts);
     }
+    // Like the balls themselves: an id can carry a different number in the next rack.
+    ghosts.forEach((g, i) => {
+      const key = `${b.kind}${b.n ?? ''}:${i}`;
+      let mat = this.trailMats.get(key);
+      if (!mat) {
+        mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(b.kind === 'pool' ? poolColor(b.n ?? 1) : BALL_COLORS[b.kind].base), transparent: true, depthWrite: false, opacity: 0 });
+        this.trailMats.set(key, mat);
+      }
+      g.material = mat;
+    });
+    return ghosts;
+  }
+
+  /** Faint ghosts behind fast balls, so speed reads at a glance. */
+  private trail(b: Ball, show: boolean) {
+    const speed = Math.hypot(b.vx, b.vy);
+    if (!show || speed < 1300) { this.trails.get(b.id)?.forEach((g) => (g.visible = false)); return; }
+    const ghosts = this.ghostsOf(b);
     const k = Math.min(1, (speed - 1300) / 3000);
     const R = this.table.R * M;
     ghosts.forEach((g, i) => {
@@ -388,7 +409,7 @@ export class Renderer3D {
     const key = new THREE.DirectionalLight(0xfff1de, 1.1);
     key.position.set(0.25, 5, 0.35);
     key.castShadow = true;
-    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.mapSize.setScalar(this.phone ? 1024 : 2048);
     const sc = key.shadow.camera;
     sc.left = -2.3; sc.right = 2.3; sc.top = 1.4; sc.bottom = -1.4; sc.near = 1; sc.far = 8;
     key.shadow.bias = -0.0004;
@@ -405,6 +426,8 @@ export class Renderer3D {
   }
 
   private rebuild() {
+    this.warm = false;
+    this.lastKey = '';
     for (const o of [...this.tableGroup.children]) disposeTree(o);
     this.tableGroup.clear();
     for (const m of this.ballMeshes.values()) this.ballGroup.remove(m);
@@ -418,7 +441,7 @@ export class Renderer3D {
     this.ballMeshes.clear();
     this.shadowMeshes.clear();
     this.ballGeo?.dispose();
-    this.ballGeo = new THREE.SphereGeometry(this.table.R * M, 48, 32);
+    this.ballGeo = new THREE.SphereGeometry(this.table.R * M, this.phone ? 32 : 48, this.phone ? 20 : 32);
     this.buildTable();
     this.buildDAndRing();
     this.resize();
@@ -434,12 +457,8 @@ export class Renderer3D {
 
     // ---- Bed: slate and cloth, with the pocket holes cut through.
     const bedShape = new THREE.Shape();
-    const e = RAIL - 20;
-    bedShape.moveTo(sx(-e), sy(-e));
-    bedShape.lineTo(sx(L + e), sy(-e));
-    bedShape.lineTo(sx(L + e), sy(W + e));
-    bedShape.lineTo(sx(-e), sy(W + e));
-    bedShape.closePath();
+    const e = RAIL - 1;
+    roundedRect(bedShape, sx(-e), sy(-e), (L + e * 2) * M, (W + e * 2) * M, 0.075);
     for (const pk of t.pockets) {
       const hole = new THREE.Path();
       hole.absarc(sx(pk.hx), sy(pk.hy), pk.hr * M, 0, Math.PI * 2, true);
@@ -454,7 +473,7 @@ export class Renderer3D {
     g.add(bed);
 
     // ---- Cushions: one prism per cushion, its ends cut along the jaws.
-    const cushionMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(th.cushion), roughness: 0.9 });
+    const cushionMat = new THREE.MeshBasicMaterial({ map: cushionTexture(th), toneMapped: false });
     const cushions = t.segments.slice(0, 6);
     const jaws = t.segments.slice(6);
     for (const c of cushions) {
@@ -482,25 +501,29 @@ export class Renderer3D {
       shape.lineTo(sx(b2x), sy(b2y));
       shape.lineTo(sx(a2x), sy(a2y));
       shape.closePath();
-      const mesh = new THREE.Mesh(flat(shape, CUSHION_H, 0.0035), cushionMat);
+      const geo = flat(shape, CUSHION_H);
+      // Shaded across its width: bright along the nose, darker towards the wood.
+      const gp = geo.getAttribute('position'), guv = geo.getAttribute('uv');
+      for (let i = 0; i < gp.count; i++) guv.setXY(i, 0.5, ((gp.getX(i) - sx(c.ax)) * nx + (gp.getZ(i) - sy(c.ay)) * ny) / (CUSHION * M));
+      const mesh = new THREE.Mesh(geo, cushionMat);
       mesh.position.y = CUSHION_H;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       g.add(mesh);
     }
 
-    // ---- Wooden rail: a rounded frame whose inner edge bulges around each pocket.
+    // ---- Rail: a rounded frame whose inner edge bulges around each pocket, painted as lacquered wood.
     const outer = new THREE.Shape();
-    roundedRect(outer, sx(-RAIL), sy(-RAIL), (L + RAIL * 2) * M, (W + RAIL * 2) * M, 0.07);
+    roundedRect(outer, sx(-RAIL), sy(-RAIL), (L + RAIL * 2) * M, (W + RAIL * 2) * M, 0.075);
     outer.holes.push(innerRailPath(t, sx, sy));
-    const woodTex = woodTexture(th);
-    woodTex.wrapS = woodTex.wrapT = THREE.RepeatWrapping;
-    woodTex.repeat.set(0.6, 4);
-    const railMat = new THREE.MeshPhysicalMaterial({ map: woodTex, roughness: 0.5, clearcoat: 0.45, clearcoatRoughness: 0.35, envMapIntensity: 0.35 });
-    const rail = new THREE.Mesh(flat(outer, 0.13, 0.009), railMat);
+    const railTex = railTexture(t, th);
+    const rw = (L + 2 * RAIL) * M, rh = (W + 2 * RAIL) * M;
+    railTex.repeat.set(1 / rw, 1 / rh);
+    railTex.offset.set(-sx(-RAIL) / rw, -sy(-RAIL) / rh);
+    const railGeo = flat(outer, 0.13);
+    const rail = new THREE.Mesh(railGeo, new THREE.MeshBasicMaterial({ map: railTex, toneMapped: false }));
     rail.position.y = RAIL_TOP;
     rail.castShadow = true;
-    rail.receiveShadow = true;
     g.add(rail);
 
     // Apron under the rail.
@@ -511,34 +534,38 @@ export class Renderer3D {
 
     // ---- Pockets: leather cups, and metal plates on the rail.
     const cupMat = new THREE.MeshStandardMaterial({ color: 0x0b0806, roughness: 1, side: THREE.DoubleSide });
-    const plateMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(th.trim).multiplyScalar(0.75), metalness: 0.7, roughness: 0.55, envMapIntensity: 0.3 });
+    const rimMat = new THREE.MeshBasicMaterial({ map: rimTexture(), toneMapped: false });
+    const lipMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false });
     for (const pk of t.pockets) {
       const r = pk.hr * M;
       const cup = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 0.9, 0.16, 40, 1, true), cupMat);
       cup.position.set(sx(pk.hx), -0.08, sy(pk.hy));
       g.add(cup);
-      const bottom = new THREE.Mesh(new THREE.CircleGeometry(r, 40), new THREE.MeshBasicMaterial({ color: 0x000000 }));
-      bottom.rotation.x = -Math.PI / 2;
+      const bottom = new THREE.Mesh(new THREE.CircleGeometry(r, 40), new THREE.MeshBasicMaterial({ map: this.pocketTex, toneMapped: false }));
+      // The lit side of the well faces outwards, away from the table.
+      bottom.rotation.set(-Math.PI / 2, 0, -Math.atan2(pk.ny, pk.nx));
       bottom.position.set(sx(pk.hx), -0.07, sy(pk.hy));
       g.add(bottom);
-      // Plate arc centred on the pocket's outward direction.
+      // A metal rim where the hole cuts the wood, and a shaded lip where it cuts the cloth.
+      const corner = pk.nx !== 0 && pk.ny !== 0;
+      const back = corner ? Math.abs(pk.hx < 0 ? pk.hx : pk.hx - L) : Math.abs(pk.hy < 0 ? pk.hy : pk.hy - W);
+      const half = (corner ? Math.PI * 0.75 : Math.PI / 2) + Math.asin(Math.max(-1, Math.min(1, (back - CUSHION) / pk.hr)));
       const out = Math.atan2(pk.ny, pk.nx);
-      const span = pk.nx !== 0 && pk.ny !== 0 ? 2.5 : 2.1;
-      const ring = new THREE.RingGeometry(r + 0.003, r + 0.034, 40, 1, -out - span / 2, span);
-      ring.rotateX(-Math.PI / 2);
-      const plate = new THREE.Mesh(ring, plateMat);
-      plate.position.set(sx(pk.hx), RAIL_TOP + 0.0095, sy(pk.hy));
-      g.add(plate);
+      const rim = new THREE.Mesh(new THREE.RingGeometry(r - 0.0015, r + RIM * M, 64, 1, -out - half, half * 2).rotateX(-Math.PI / 2), rimMat);
+      rim.position.set(sx(pk.hx), RAIL_TOP + 0.0006, sy(pk.hy));
+      const lip = new THREE.Mesh(new THREE.RingGeometry(r, r + 0.006, 64).rotateX(-Math.PI / 2), lipMat);
+      lip.position.set(sx(pk.hx), 0.0004, sy(pk.hy));
+      g.add(rim, lip);
     }
 
     // Pool tables carry diamond sights inlaid in the rails.
     if (t.game === 'pool8') {
-      const pearl = new THREE.MeshStandardMaterial({ color: 0xf4efe4, roughness: 0.3, metalness: 0.1 });
-      const dot = new THREE.CircleGeometry(0.0075, 20).rotateX(-Math.PI / 2).scale(1, 1, 0.55);
+      const pearl = new THREE.MeshBasicMaterial({ color: 0xf6f1e4, toneMapped: false });
+      const dot = new THREE.CircleGeometry(0.0125, 4).rotateX(-Math.PI / 2).scale(1, 1, 0.5);
       const mid = (RAIL + CUSHION) / 2;
       const at = (x: number, y: number, along: boolean) => {
         const d = new THREE.Mesh(dot, pearl);
-        d.position.set(sx(x), RAIL_TOP + 0.0096, sy(y));
+        d.position.set(sx(x), RAIL_TOP + 0.0006, sy(y));
         if (!along) d.rotation.y = Math.PI / 2;
         g.add(d);
       };
@@ -564,25 +591,29 @@ export class Renderer3D {
   }
 
   private buildGuides() {
-    const mk = (color: number, opacity: number, dashed: boolean) => {
+    const map = lineTexture();
+    const mk = (opacity: number) => {
       const geo = new THREE.PlaneGeometry(1, 1);
       geo.rotateX(-Math.PI / 2);
       geo.translate(0.5, 0, 0);
-      const mat = new THREE.MeshBasicMaterial({
-        color, transparent: true, opacity, depthWrite: false,
-        map: dashed ? dashTexture() : null,
-      });
-      if (mat.map) mat.map.wrapS = THREE.RepeatWrapping;
-      const m = new THREE.Mesh(geo, mat);
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ transparent: true, opacity, depthWrite: false, map, toneMapped: false }));
       m.renderOrder = 2;
       m.visible = false;
       this.guideGroup.add(m);
       return m;
     };
-    this.ribbons = [mk(0xffffff, 0.8, true), mk(0xffffff, 0.9, false), mk(0x9fd0ff, 0.75, true)];
-    this.ghost = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.16, depthWrite: false }));
-    this.ghostRing = new THREE.Mesh(new THREE.RingGeometry(0.92, 1.04, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85, depthWrite: false }));
-    this.guideGroup.add(this.ghost, this.ghostRing);
+    this.ribbons = [mk(1), mk(1), mk(0.9)];
+    const flatRing = (from: number, to: number, color: number, opacity: number, order: number) => {
+      const m = new THREE.Mesh(new THREE.RingGeometry(from, to, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, toneMapped: false }));
+      m.renderOrder = order;
+      return m;
+    };
+    this.ghost = flatRing(0.76, 1.08, 0x000000, 0.55, 3);
+    this.ghostRing = flatRing(0.83, 1.01, 0xffffff, 1, 4);
+    this.cross = new THREE.Mesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: crossTexture(), transparent: true, depthWrite: false, toneMapped: false }));
+    this.cross.renderOrder = 6;
+    this.cross.visible = false;
+    this.guideGroup.add(this.ghost, this.ghostRing, this.cross);
   }
 
   private buildDAndRing() {
@@ -593,7 +624,18 @@ export class Renderer3D {
     if (t.game === 'pool8') {
       // The kitchen: everything behind the head string.
       const x0 = -t.L / 2 * M, x1 = (t.baulkX - t.L / 2) * M, y0 = -t.W / 2 * M, y1 = t.W / 2 * M;
-      shape.moveTo(x0, y0); shape.lineTo(x1, y0); shape.lineTo(x1, y1); shape.lineTo(x0, y1); shape.closePath();
+      // Stop short of the two corner pockets, so the tint does not hang over the holes.
+      const pk = t.pockets[0];
+      const c = (pk.hx + Math.sqrt(pk.hr * pk.hr - pk.hy * pk.hy)) * M;
+      shape.moveTo(x0 + c, y0); shape.lineTo(x1, y0); shape.lineTo(x1, y1); shape.lineTo(x0 + c, y1);
+      const arc = (y: number, s: number) => {
+        for (let i = 0; i <= 12; i++) {
+          const a = (s > 0 ? 12 - i : i) / 12 * Math.PI / 2;
+          shape.lineTo(x0 + Math.cos(a) * c, y + s * Math.sin(a) * c);
+        }
+      };
+      arc(y1, -1); arc(y0, 1);
+      shape.closePath();
     } else {
       const cx = (t.dCenter.x - t.L / 2) * M, cy = (t.dCenter.y - t.W / 2) * M;
       shape.moveTo(cx, cy - t.dRadius * M);
@@ -649,7 +691,9 @@ export class Renderer3D {
       this.ballGroup.add(sh);
       this.shadowMeshes.set(b.id, sh);
     }
-    if (labels !== this.labelsOn) mesh.material = this.materialFor(b, labels);
+    // Racks are shuffled, so a ball id can carry a different number than when its mesh was made
+    // (the lobby preview, or the previous frame). Materials are cached: always use this ball's own.
+    mesh.material = this.materialFor(b, labels);
     return mesh;
   }
 
@@ -668,27 +712,25 @@ export class Renderer3D {
     mesh.matrixWorldNeedsUpdate = true;
   }
 
-  private cueMesh(skin: string): THREE.Mesh {
-    let mesh = this.cueMeshes.get(skin);
+  private cueMesh(): THREE.Mesh {
+    let mesh = this.cueMeshes.get('cue');
     if (!mesh) {
-      const geo = new THREE.CylinderGeometry(0.0056, 0.0148, CUE_LEN, 28, 1);
-      const mat = new THREE.MeshPhysicalMaterial({ map: cueTexture(skin), roughness: 0.32, clearcoat: 0.7, clearcoatRoughness: 0.2 });
-      const s = cueSkin(skin);
-      if (s.glow) { mat.emissive = new THREE.Color(s.glow); mat.emissiveIntensity = 0.25; mat.emissiveMap = mat.map; }
+      // A little thicker than life, so the joint, points and wrap can be seen on a phone.
+      const geo = new THREE.CylinderGeometry(0.0085, 0.0195, CUE_LEN, 32, 1);
+      const mat = new THREE.MeshPhysicalMaterial({ map: cueTexture(), roughness: 0.3, clearcoat: 0.8, clearcoatRoughness: 0.15, transparent: true });
       mesh = new THREE.Mesh(geo, mat);
       mesh.castShadow = true;
       mesh.visible = false;
       this.scene.add(mesh);
-      this.cueMeshes.set(skin, mesh);
+      this.cueMeshes.set('cue', mesh);
     }
     return mesh;
   }
 
   private placeCue(c: CueDraw) {
-    const mesh = this.cueMesh(c.skin);
+    const mesh = this.cueMesh();
     mesh.visible = true;
     const mat = mesh.material as THREE.MeshPhysicalMaterial;
-    mat.transparent = c.alpha < 1;
     mat.opacity = c.alpha;
     const R = this.table.R;
     const back = c.offsetMm !== undefined ? c.offsetMm : 8 + c.pull * MAX_PULL_MM;
@@ -716,13 +758,57 @@ export class Renderer3D {
     r.position.copy(a);
     r.rotation.set(0, -Math.atan2(b.z - a.z, b.x - a.x), 0);
     r.scale.set(len, 1, width * M);
-    const map = (r.material as THREE.MeshBasicMaterial).map;
-    if (map) map.repeat.set(len / 0.04, 1);
   }
 
   // -------------------------------------------------------------------------------------------
 
+  /** Everything that decides what this frame looks like. A still table is not drawn again: phones stay cool. */
+  private frameKey(f: Frame): string {
+    let k = `${f.labels}|`;
+    for (const b of f.balls) k += b.on ? `${b.n ?? b.kind}:${b.x},${b.y};` : '-;';
+    if (f.cue) k += JSON.stringify(f.cue);
+    if (f.guide) k += `|${f.guide.mode},${f.guide.from.x},${f.guide.from.y},${f.guide.dx},${f.guide.dy},${f.guide.wrong}`;
+    if (f.placing) k += `|${f.placing.valid}${f.placing.zone}`;
+    return k;
+  }
+
+  private busy(f: Frame): boolean {
+    return f.moving || this.mode === 'orbit'
+      || f.pots.some((p) => f.now - p.t0 < 3000)
+      || this.flashes.some((x) => x.sprite.visible) || this.puffs.some((x) => x.points.visible);
+  }
+
+  /** Lower the resolution between shots if the last one could not keep up. */
+  private adapt(f: Frame) {
+    if (f.moving) {
+      this.movingFrames++;
+      if (f.now - this.lastNow > 24) this.slowFrames++;
+      return;
+    }
+    if (this.movingFrames > 60 && this.slowFrames > this.movingFrames * 0.25 && this.ratio > 1) {
+      this.ratio = Math.max(1, this.ratio * 0.8);
+      this.gl.setPixelRatio(this.ratio);
+      this.resize();
+    }
+    this.movingFrames = this.slowFrames = 0;
+  }
+
+  /** Compile every shader and upload the effect textures before the first shot, not during it. */
+  private warmUp(f: Frame) {
+    this.warm = true;
+    for (const b of f.balls) this.ghostsOf(b);
+    this.gl.initTexture(this.glowTex);
+    this.gl.compile(this.scene, this.camera);
+  }
+
   draw(f: Frame) {
+    this.adapt(f);
+    const key = this.frameKey(f);
+    const busy = this.busy(f);
+    // One more frame after things settle, so the last flash does not stay on screen.
+    if (key === this.lastKey && !busy && !this.wasBusy) { this.lastNow = f.now; return; }
+    this.wasBusy = busy;
+    this.lastKey = key;
     const R = this.table.R;
     const seen = new Set<number>();
     for (const b of f.balls) {
@@ -753,7 +839,6 @@ export class Renderer3D {
       }
     }
     for (const [id, m] of this.ballMeshes) if (!seen.has(id)) { m.visible = false; this.shadowMeshes.get(id)!.visible = false; }
-    this.labelsOn = f.labels;
 
     for (const m of this.cueMeshes.values()) m.visible = false;
     if (f.cue) this.placeCue(f.cue);
@@ -762,14 +847,22 @@ export class Renderer3D {
     for (const r of this.ribbons) r.visible = false;
     this.ghost.visible = false;
     this.ghostRing.visible = false;
+    this.cross.visible = false;
     if (f.guide && f.guide.mode !== 'off') {
       const g = f.guide, p = g.pred;
       const endX = p.kind === 'none' ? g.from.x + g.dx * 1200 : p.gx - g.dx * R;
       const endY = p.kind === 'none' ? g.from.y + g.dy * 1200 : p.gy - g.dy * R;
-      this.ribbon(0, g.from.x + g.dx * R, g.from.y + g.dy * R, endX, endY, 3.5);
+      this.ribbon(0, g.from.x + g.dx * R, g.from.y + g.dy * R, endX, endY, 11);
+      (this.ghostRing.material as THREE.MeshBasicMaterial).color.set(g.wrong === null ? 0xffffff : 0xff4a3d);
+      if (g.wrong !== null) {
+        const b = f.balls[g.wrong];
+        this.cross.visible = true;
+        this.cross.position.copy(this.v(b.x, b.y, 2 * R * M + 0.002));
+        this.cross.scale.setScalar(R * M * 1.15);
+      }
       if (g.mode !== 'line' && p.kind !== 'none') {
         this.ghost.visible = true;
-        this.ghost.position.copy(this.v(p.gx, p.gy, R * M));
+        this.ghost.position.copy(this.v(p.gx, p.gy, 0.0013));
         this.ghost.scale.setScalar(R * M);
         this.ghostRing.visible = true;
         this.ghostRing.position.copy(this.v(p.gx, p.gy, 0.0014));
@@ -779,13 +872,13 @@ export class Renderer3D {
         const ob = f.balls[p.ballId];
         // Short stubs: enough to read the angle, not enough to aim the whole shot for you.
         const len = 70 + 190 * Math.max(0, p.fullness);
-        this.ribbon(1, ob.x + p.ox * R, ob.y + p.oy * R, ob.x + p.ox * (R + len), ob.y + p.oy * (R + len), 4.5);
+        this.ribbon(1, ob.x + p.ox * R, ob.y + p.oy * R, ob.x + p.ox * (R + len), ob.y + p.oy * (R + len), 11);
         if (p.cx || p.cy) {
           const cl = 50 + 120 * (1 - Math.max(0, p.fullness));
-          this.ribbon(2, p.gx, p.gy, p.gx + p.cx * cl, p.gy + p.cy * cl, 3.5);
+          this.ribbon(2, p.gx, p.gy, p.gx + p.cx * cl, p.gy + p.cy * cl, 11);
         }
       } else if (g.mode === 'full' && p.kind === 'cushion') {
-        this.ribbon(2, p.gx, p.gy, p.gx + p.cx * 150, p.gy + p.cy * 150, 3.5);
+        this.ribbon(2, p.gx, p.gy, p.gx + p.cx * 150, p.gy + p.cy * 150, 11);
       }
     }
 
@@ -799,12 +892,17 @@ export class Renderer3D {
       this.placeRing.position.copy(this.v(c.x, c.y, 0.0015));
     }
 
+    if (!this.warm && f.balls.length) this.warmUp(f);
     const dtFx = Math.min(0.1, (f.now - this.lastNow) / 1000 || 0);
     this.updateCamera(f);
     this.updateFx(f.now, dtFx);
     this.gl.render(this.scene, this.camera);
   }
 }
+
+const FLASHES = 14;
+const PUFFS = 8;
+const PUFF_MAX = 56;
 
 // ---------------------------------------------------------------------------------------------
 // Geometry helpers
@@ -851,8 +949,8 @@ function innerRailPath(t: TableGeometry, sx: (x: number) => number, sy: (y: numb
     const outFromA0 = norm(outA - a0);
     if (outFromA0 > ccwSpan) a1 = a0 - norm(a0 - a1);
     else a1 = a0 + ccwSpan;
-    for (let i = 0; i <= 24; i++) {
-      const a = a0 + ((a1 - a0) * i) / 24;
+    for (let i = 0; i <= 48; i++) {
+      const a = a0 + ((a1 - a0) * i) / 48;
       pts.push([pk.hx + Math.cos(a) * pk.hr, pk.hy + Math.sin(a) * pk.hr]);
     }
   };
@@ -993,7 +1091,7 @@ function clothTexture(t: TableGeometry, th: TableTheme): THREE.CanvasTexture {
     ctx.fillRect(0, 0, W, H);
     // Gentle brightening in the middle where the cloth is brushed towards the black.
     const g = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, W * 0.6);
-    g.addColorStop(0, hexA(th.clothLight, 0.35));
+    g.addColorStop(0, hexA(th.clothLight, 0.6));
     g.addColorStop(1, hexA(th.clothLight, 0));
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, W, H);
@@ -1002,6 +1100,23 @@ function clothTexture(t: TableGeometry, th: TableTheme): THREE.CanvasTexture {
     for (let i = 0; i < 26000; i++) {
       ctx.fillStyle = rnd() < 0.5 ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.04)';
       ctx.fillRect(rnd() * W, rnd() * H, 2 + rnd() * 4, 1);
+    }
+    // Shade under the cushions, so their edge stands out from the cloth.
+    const strip = (x: number, y: number, w: number, h: number, dx: number, dy: number) => {
+      const deep = 30 * s;
+      const g = ctx.createLinearGradient(dx < 0 ? x + w : x, dy < 0 ? y + h : y, dx < 0 ? x : dx > 0 ? x + w : x, dy < 0 ? y : dy > 0 ? y + h : y);
+      g.addColorStop(0, 'rgba(0,0,0,.5)'); g.addColorStop(0.35, 'rgba(0,0,0,.2)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      // Tapered at the ends, where the cushion gives way to a pocket.
+      ctx.beginPath();
+      if (dy) { const a = dy > 0 ? y : y + h, b = dy > 0 ? y + h : y; ctx.moveTo(x, a); ctx.lineTo(x + w, a); ctx.lineTo(x + w - deep, b); ctx.lineTo(x + deep, b); }
+      else { const a = dx > 0 ? x : x + w, b = dx > 0 ? x + w : x; ctx.moveTo(a, y); ctx.lineTo(a, y + h); ctx.lineTo(b, y + h - deep); ctx.lineTo(b, y + deep); }
+      ctx.fill();
+    };
+    for (const c of t.segments.slice(0, 6)) {
+      const deep = 30 * s, x = X(Math.min(c.ax, c.bx)), y = Y(Math.min(c.ay, c.by)), w = Math.abs(c.bx - c.ax) * s, h = Math.abs(c.by - c.ay) * s;
+      if (h < 1) strip(x, c.ay < t.W / 2 ? y : y - deep, w, deep, 0, c.ay < t.W / 2 ? 1 : -1);
+      else strip(c.ax < t.L / 2 ? x : x - deep, y, deep, h, c.ax < t.L / 2 ? 1 : -1, 0);
     }
     // Markings.
     ctx.strokeStyle = th.lines;
@@ -1040,29 +1155,89 @@ function clothTexture(t: TableGeometry, th: TableTheme): THREE.CanvasTexture {
   return tex;
 }
 
-function woodTexture(th: TableTheme): THREE.CanvasTexture {
-  return canvasTex(512, 1024, (ctx) => {
-    const g = ctx.createLinearGradient(0, 0, 512, 0);
-    g.addColorStop(0, th.railDark);
-    g.addColorStop(0.5, th.rail);
-    g.addColorStop(1, th.railDark);
-    ctx.fillStyle = th.rail;
-    ctx.fillRect(0, 0, 512, 1024);
-    const rnd = mulberry(11);
-    for (let i = 0; i < 220; i++) {
-      const x = rnd() * 512;
-      const w = 1 + rnd() * 5;
-      const dark = rnd() < 0.6;
-      ctx.strokeStyle = dark ? `rgba(0,0,0,${0.05 + rnd() * 0.16})` : `${hexA(th.railLight, 0.08 + rnd() * 0.2)}`;
-      ctx.lineWidth = w;
+/** The whole rail from above: lacquered wood, its grain running along each side. */
+function railTexture(t: TableGeometry, th: TableTheme): THREE.CanvasTexture {
+  const LW = t.L + 2 * RAIL, WW = t.W + 2 * RAIL;
+  const s = 2048 / LW;
+  const wood = RAIL - CUSHION, deep = RAIL + 20;
+  const rnd = mulberry(11);
+  const tex = canvasTex(2048, Math.round(WW * s), (ctx) => {
+    ctx.scale(s, s);
+    // Each side is drawn as if it were the top one, then turned into place; mitred at the corners.
+    const side = (len: number, place: () => void) => {
+      ctx.save();
+      place();
       ctx.beginPath();
-      ctx.moveTo(x, 0);
-      for (let y = 0; y <= 1024; y += 32) ctx.lineTo(x + Math.sin(y / (60 + rnd() * 40) + i) * (3 + rnd() * 6), y);
-      ctx.stroke();
-    }
-    ctx.globalAlpha = 0.25;
+      ctx.moveTo(0, 0); ctx.lineTo(len, 0); ctx.lineTo(len - deep, deep); ctx.lineTo(deep, deep);
+      ctx.clip();
+      ctx.fillStyle = th.rail;
+      ctx.fillRect(0, 0, len, deep);
+      for (let i = 0; i < 150; i++) {
+        const x = rnd() * len, y = rnd() * deep, w = 120 + rnd() * 500;
+        ctx.strokeStyle = rnd() < 0.55 ? shadeHex(th.railDark, 0, 0, 0.1 + rnd() * 0.3) : shadeHex(th.railLight, 0, 0, 0.1 + rnd() * 0.3);
+        ctx.lineWidth = 0.6 + rnd() * 2;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.bezierCurveTo(x + w / 3, y + (rnd() - 0.5) * 8, x + (w * 2) / 3, y + (rnd() - 0.5) * 8, x + w, y);
+        ctx.stroke();
+      }
+      // Rounded over: dark at both edges, one soft reflection along the crown.
+      const g = ctx.createLinearGradient(0, 0, 0, wood);
+      g.addColorStop(0, 'rgba(0,0,0,.6)'); g.addColorStop(0.12, 'rgba(0,0,0,.12)'); g.addColorStop(0.3, 'rgba(255,225,190,.3)');
+      g.addColorStop(0.45, 'rgba(255,225,190,.05)'); g.addColorStop(0.8, 'rgba(0,0,0,.12)'); g.addColorStop(1, 'rgba(0,0,0,.55)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, len, deep);
+      ctx.restore();
+    };
+    side(LW, () => {});
+    side(LW, () => { ctx.translate(LW, WW); ctx.rotate(Math.PI); });
+    side(WW, () => { ctx.translate(0, WW); ctx.rotate(-Math.PI / 2); });
+    side(WW, () => { ctx.translate(LW, 0); ctx.rotate(Math.PI / 2); });
+  });
+  tex.flipY = false;
+  return tex;
+}
+
+/** Across a cushion, from the nose (top row) to the wood. */
+function cushionTexture(th: TableTheme): THREE.CanvasTexture {
+  const tex = canvasTex(4, 128, (ctx) => {
+    const g = ctx.createLinearGradient(0, 0, 0, 128);
+    g.addColorStop(0, shadeHex(th.clothLight, 0.5, 255)); g.addColorStop(0.07, shadeHex(th.clothLight, 0.32, 255)); g.addColorStop(0.1, shadeHex(th.clothLight, 0.1, 255));
+    g.addColorStop(0.55, th.clothLight); g.addColorStop(0.92, th.cushion); g.addColorStop(1, shadeHex(th.cushion, 0.6, 0));
     ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 512, 1024);
+    ctx.fillRect(0, 0, 4, 128);
+  });
+  tex.flipY = false;
+  return tex;
+}
+
+function rimTexture(): THREE.CanvasTexture {
+  return canvasTex(64, 64, (ctx) => {
+    const g = ctx.createLinearGradient(0, 0, 40, 64);
+    g.addColorStop(0, '#ffffff'); g.addColorStop(0.35, '#aeb4bd'); g.addColorStop(0.5, '#f4f6f9'); g.addColorStop(0.75, '#8d949f'); g.addColorStop(1, '#e8ebf0');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+  });
+}
+
+function shadeHex(hex: string, k: number, to: number, alpha = 1): string {
+  const at = (i: number) => { const v = parseInt(hex.slice(i, i + 2), 16); return Math.round(v + (to - v) * k); };
+  return `rgba(${at(1)},${at(3)},${at(5)},${alpha})`;
+}
+
+function pocketTexture(): THREE.CanvasTexture {
+  return canvasTex(256, 256, (ctx) => {
+    ctx.fillStyle = '#7a4526';
+    ctx.fillRect(0, 0, 256, 256);
+    // Darkness pooled on the table's side, leather catching the light on the far one.
+    const g = ctx.createRadialGradient(84, 128, 50, 84, 128, 176);
+    g.addColorStop(0, '#000'); g.addColorStop(0.45, 'rgba(0,0,0,.72)'); g.addColorStop(1, 'rgba(0,0,0,.1)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 256, 256);
+    const e = ctx.createRadialGradient(128, 128, 100, 128, 128, 128);
+    e.addColorStop(0, 'rgba(0,0,0,0)'); e.addColorStop(1, 'rgba(0,0,0,.65)');
+    ctx.fillStyle = e;
+    ctx.fillRect(0, 0, 256, 256);
   });
 }
 
@@ -1126,37 +1301,8 @@ function labelTexture(base: string, label: string, ink: string): THREE.CanvasTex
   });
 }
 
-function cueTexture(id: string): THREE.CanvasTexture {
-  const s = cueSkin(id);
-  const H = 2048;
-  const at = (mm: number) => (mm / 1450) * H;
-  return canvasTex(64, H, (ctx) => {
-    const band = (a: number, b: number, color: string) => { ctx.fillStyle = color; ctx.fillRect(0, at(a), 64, at(b) - at(a)); };
-    band(0, 7, '#3b6fb6');
-    band(7, 26, '#f3ecdc');
-    band(26, 900, s.shaft);
-    // Shaft grain.
-    const rnd = mulberry(3);
-    for (let i = 0; i < 40; i++) {
-      ctx.fillStyle = `rgba(120,80,30,${0.04 + rnd() * 0.06})`;
-      ctx.fillRect(rnd() * 64, at(26), 1 + rnd() * 2, at(900) - at(26));
-    }
-    band(900, 912, s.inlay);
-    band(912, 1420, s.butt);
-    // Classic splice points running up from the butt.
-    ctx.fillStyle = s.buttDark;
-    for (let k = 0; k < 4; k++) {
-      const x = (k * 64) / 4;
-      ctx.beginPath();
-      ctx.moveTo(x, at(1420));
-      ctx.lineTo(x + 8, at(1010));
-      ctx.lineTo(x + 16, at(1420));
-      ctx.fill();
-    }
-    if (s.stripe) for (let u = 960; u < 1390; u += 70) band(u, u + 22, s.stripe);
-    band(1180, 1190, s.inlay);
-    band(1420, 1450, '#121212');
-  });
+function cueTexture(): THREE.CanvasTexture {
+  return canvasTex(128, 4096, (ctx) => paintCue(ctx, 128, 4096));
 }
 
 function glowTexture(): THREE.CanvasTexture {
@@ -1170,10 +1316,27 @@ function glowTexture(): THREE.CanvasTexture {
   });
 }
 
-function dashTexture(): THREE.CanvasTexture {
-  return canvasTex(64, 8, (ctx) => {
+/** Laid over a ball that must not be hit first. */
+function crossTexture(): THREE.CanvasTexture {
+  return canvasTex(128, 128, (ctx) => {
+    ctx.lineCap = 'round';
+    for (const [w, c] of [[34, '#fff'], [22, '#e0201b']] as const) {
+      ctx.strokeStyle = c;
+      ctx.lineWidth = w;
+      ctx.beginPath();
+      ctx.moveTo(24, 24); ctx.lineTo(104, 104); ctx.moveTo(104, 24); ctx.lineTo(24, 104);
+      ctx.stroke();
+    }
+  });
+}
+
+/** A white line with a dark edge: readable on any cloth and over any ball. */
+function lineTexture(): THREE.CanvasTexture {
+  return canvasTex(8, 32, (ctx) => {
+    ctx.fillStyle = 'rgba(0,0,0,.6)';
+    ctx.fillRect(0, 0, 8, 32);
     ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, 36, 8);
+    ctx.fillRect(0, 7, 8, 18);
   });
 }
 

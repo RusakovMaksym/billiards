@@ -1,7 +1,8 @@
 // Ray-casts the cue ball along the aim line to draw the guide: ghost ball, object ball path,
 // and the cue ball's deflection.
 
-import type { Ball } from './physics';
+import { makeWorld, step, strike, type Ball, type ShotParams, type SimEvent } from './physics';
+import { sweepPoint, sweepSegment } from './sweep';
 import type { TableGeometry } from './table';
 
 export interface AimPrediction {
@@ -24,13 +25,8 @@ export function predictAim(table: TableGeometry, balls: Ball[], fromX: number, f
 
   for (const b of balls) {
     if (!b.on || b.id === 0) continue;
-    const fx = fromX - b.x, fy = fromY - b.y;
-    const bq = fx * dx + fy * dy;
-    const c = fx * fx + fy * fy - 4 * R * R;
-    const disc = bq * bq - c;
-    if (disc < 0) continue;
-    const t = -bq - Math.sqrt(disc);
-    if (t <= 0 || t >= best) continue;
+    const t = sweepPoint(fromX - b.x, fromY - b.y, dx, dy, 2 * R);
+    if (t === null || t >= best) continue;
     best = t;
     const gx = fromX + dx * t, gy = fromY + dy * t;
     let ox = b.x - gx, oy = b.y - gy;
@@ -62,31 +58,33 @@ export function predictAim(table: TableGeometry, balls: Ball[], fromX: number, f
   return res;
 }
 
-function sweepSegment(px: number, py: number, dx: number, dy: number, R: number, ax: number, ay: number, bx: number, by: number): number | null {
-  let best: number | null = null;
-  const ex = bx - ax, ey = by - ay;
-  const len = Math.sqrt(ex * ex + ey * ey);
-  const tx = ex / len, ty = ey / len;
-  // Normal facing the start point.
-  let nx = -ty, ny = tx;
-  const side = (px - ax) * nx + (py - ay) * ny;
-  if (side < 0) { nx = -nx; ny = -ny; }
-  const dist = Math.abs(side);
-  const approach = dx * nx + dy * ny;
-  if (approach < 0 && dist >= R) {
-    const t = (dist - R) / -approach;
-    const hx = px + dx * t - nx * R, hy = py + dy * t - ny * R;
-    const proj = (hx - ax) * tx + (hy - ay) * ty;
-    if (proj >= 0 && proj <= len) best = t;
+/**
+ * Where the cue ball really goes after its first contact, for a shot of this strength and spin:
+ * the direction to the point `reach` mm further on, or zero if it stops where it hits. Null if the
+ * shot is too soft to hit anything.
+ */
+export function cueDeflection(table: TableGeometry, balls: Ball[], p: AimPrediction, shot: ShotParams, reach: number): { x: number; y: number } | null {
+  if (p.kind === 'none') return null;
+  const w = makeWorld(table, balls.filter((b) => b.id === 0 || b.id === p.ballId));
+  strike(w, shot);
+  const cue = w.balls[0];
+  const out: SimEvent[] = [];
+  let x = 0, y = 0, touched = false;
+  for (let i = 0; i < 4000 && cue.on && (cue.vx || cue.vy); i++) {
+    out.length = 0;
+    step(w, out);
+    const contact = out.some((e) => e.type !== 'pot');
+    if (contact && touched) break; // the next contact is another story
+    if (contact) {
+      touched = true;
+      // The object ball has done its part; it must not come back off a cushion into the cue ball.
+      for (const b of w.balls) if (b !== cue) b.on = false;
+    }
+    x = cue.x - p.gx; y = cue.y - p.gy;
+    if (touched && x * x + y * y >= reach * reach) break;
   }
-  for (const [qx, qy] of [[ax, ay], [bx, by]]) {
-    const fx = px - qx, fy = py - qy;
-    const b = fx * dx + fy * dy;
-    const c = fx * fx + fy * fy - R * R;
-    const disc = b * b - c;
-    if (disc < 0) continue;
-    const t = -b - Math.sqrt(disc);
-    if (t > 0 && (best === null || t < best)) best = t;
-  }
-  return best;
+  const d = Math.sqrt(x * x + y * y);
+  if (!touched) return null;
+  // Stopped dead: there is no direction to draw.
+  return d >= table.R * 0.5 ? { x: x / d, y: y / d } : { x: 0, y: 0 };
 }

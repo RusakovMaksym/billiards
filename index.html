@@ -1,53 +1,32 @@
 <!doctype html>
-<html lang="en">
+<html lang="ru">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#191921" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="application-name" content="Obsidian" />
-    <title>Obsidian · Snooker and pool with your friends</title>
-    <meta name="description" content="Play snooker or 8-ball pool with friends in your browser. Open a private table, send the link, play. Or take on the computer. No accounts, no downloads." />
+    <title>Obsidian · Бильярд с друзьями</title>
+    <meta name="description" content="Пул-восьмёрка и снукер с друзьями прямо в браузере. Откройте стол, отправьте ссылку и играйте. Без регистрации и установки." />
     <meta name="author" content="Atharva Lakhe" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/icon-192.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="canonical" href="https://baize-club.vercel.app/" />
 
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Obsidian" />
-    <meta property="og:title" content="Pull up a chair. You're invited to a table at Obsidian." />
-    <meta property="og:description" content="Private online snooker and 8-ball pool for you and your friends. Open the link to join the table. No sign-up." />
-    <meta property="og:image" content="https://baize-club.vercel.app/og.png" />
-    <meta property="og:image:width" content="1200" />
-    <meta property="og:image:height" content="630" />
-    <meta property="og:url" content="https://baize-club.vercel.app/" />
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Obsidian: snooker and pool with your friends" />
-    <meta name="twitter:description" content="Open a private table, send the link, play snooker or 8-ball. Real spin, real rules, and a computer opponent." />
-    <meta name="twitter:image" content="https://baize-club.vercel.app/og.png" />
+    <meta property="og:title" content="Вас ждут за бильярдным столом" />
+    <meta property="og:description" content="Откройте ссылку и играйте в пул или снукер. Без регистрации." />
 
     <link rel="preload" href="/fonts/syne-variable.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/fonts/dm-sans-variable.woff2" as="font" type="font/woff2" crossorigin />
 
-    <script type="application/ld+json">
-      {
-        "@context": "https://schema.org",
-        "@type": "VideoGame",
-        "name": "Obsidian",
-        "url": "https://baize-club.vercel.app/",
-        "description": "Private online snooker and 8-ball pool for friends in the browser, with a computer opponent. Real rules, spin, custom tables and cues.",
-        "genre": ["Sports", "Snooker", "Pool", "Billiards"],
-        "playMode": ["MultiPlayer", "SinglePlayer"],
-        "applicationCategory": "Game",
-        "operatingSystem": "Any",
-        "author": { "@type": "Person", "name": "Atharva Lakhe", "url": "https://github.com/AtharvaLakhe" },
-        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
-      }
-    </script>
   </head>
   <body>
     <div id="app"></div>
-    <noscript>Obsidian needs JavaScript to rack up the balls.</noscript>
+    <noscript>Для игры нужно включить JavaScript.</noscript>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
