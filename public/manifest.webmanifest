@@ -1,7 +1,7 @@
 {
   "name": "Obsidian",
   "short_name": "Obsidian",
-  "description": "Пул-восьмёрка и снукер с друзьями в браузере.",
+  "description": "Пул-вісімка і снукер з друзями у браузері.",
   "start_url": "./",
   "display": "fullscreen",
   "orientation": "landscape",

@@ -1,6 +1,8 @@
+import { say, type Text } from '../core/i18n';
+
 export interface TableTheme {
   id: string;
-  name: string;
+  name: Text;
   cloth: string;
   clothLight: string;
   cushion: string;
@@ -12,13 +14,13 @@ export interface TableTheme {
 }
 
 export const TABLE_THEMES: TableTheme[] = [
-  { id: 'championship', name: 'Классический зелёный', cloth: '#0d5530', clothLight: '#1f8a50', cushion: '#176b3d', rail: '#74351a', railLight: '#b0622f', railDark: '#32140a', trim: '#c9a55c', lines: 'rgba(255,255,255,0.55)' },
-  { id: 'tournament', name: 'Турнирный синий', cloth: '#1d4f86', clothLight: '#2c69a8', cushion: '#163f6c', rail: '#5f351d', railLight: '#96592f', railDark: '#29150a', trim: '#d6dbe0', lines: 'rgba(255,255,255,0.5)' },
-  { id: 'claret', name: 'Бордовый', cloth: '#7a1d2b', clothLight: '#9a2c3c', cushion: '#621621', rail: '#1f1714', railLight: '#3a2c26', railDark: '#0c0807', trim: '#c9a55c', lines: 'rgba(255,240,220,0.5)' },
-  { id: 'plum', name: 'Сливовый бархат', cloth: '#4a2a66', clothLight: '#643b88', cushion: '#3a2052', rail: '#4d2016', railLight: '#6c3324', railDark: '#260d08', trim: '#e0c07a', lines: 'rgba(255,255,255,0.45)' },
-  { id: 'slate', name: 'Графит', cloth: '#1c2129', clothLight: '#4c5768', cushion: '#3c4655', rail: '#b08a5c', railLight: '#cfa978', railDark: '#5e4224', trim: '#2b2b2b', lines: 'rgba(255,255,255,0.4)' },
-  { id: 'saffron', name: 'Шафран', cloth: '#b5602a', clothLight: '#cf7a3d', cushion: '#954d20', rail: '#2a1c14', railLight: '#46301f', railDark: '#120b07', trim: '#f2d7a6', lines: 'rgba(255,250,235,0.6)' },
-  { id: 'midnight', name: 'Полночный неон', cloth: '#14203a', clothLight: '#1f3157', cushion: '#0f182c', rail: '#0d0f16', railLight: '#1f2433', railDark: '#05060a', trim: '#38e1ff', lines: 'rgba(56,225,255,0.55)' },
+  { id: 'championship', name: say('Класичний зелений', 'Классический зелёный', 'Classic green'), cloth: '#0d5530', clothLight: '#1f8a50', cushion: '#176b3d', rail: '#74351a', railLight: '#b0622f', railDark: '#32140a', trim: '#c9a55c', lines: 'rgba(255,255,255,0.55)' },
+  { id: 'tournament', name: say('Турнірний синій', 'Турнирный синий', 'Tournament blue'), cloth: '#1d4f86', clothLight: '#2c69a8', cushion: '#163f6c', rail: '#5f351d', railLight: '#96592f', railDark: '#29150a', trim: '#d6dbe0', lines: 'rgba(255,255,255,0.5)' },
+  { id: 'claret', name: say('Бордовий', 'Бордовый', 'Claret'), cloth: '#7a1d2b', clothLight: '#9a2c3c', cushion: '#621621', rail: '#1f1714', railLight: '#3a2c26', railDark: '#0c0807', trim: '#c9a55c', lines: 'rgba(255,240,220,0.5)' },
+  { id: 'plum', name: say('Сливовий оксамит', 'Сливовый бархат', 'Plum velvet'), cloth: '#4a2a66', clothLight: '#643b88', cushion: '#3a2052', rail: '#4d2016', railLight: '#6c3324', railDark: '#260d08', trim: '#e0c07a', lines: 'rgba(255,255,255,0.45)' },
+  { id: 'slate', name: say('Графіт', 'Графит', 'Slate'), cloth: '#1c2129', clothLight: '#4c5768', cushion: '#3c4655', rail: '#b08a5c', railLight: '#cfa978', railDark: '#5e4224', trim: '#2b2b2b', lines: 'rgba(255,255,255,0.4)' },
+  { id: 'saffron', name: say('Шафран', 'Шафран', 'Saffron'), cloth: '#b5602a', clothLight: '#cf7a3d', cushion: '#954d20', rail: '#2a1c14', railLight: '#46301f', railDark: '#120b07', trim: '#f2d7a6', lines: 'rgba(255,250,235,0.6)' },
+  { id: 'midnight', name: say('Опівнічний неон', 'Полночный неон', 'Midnight neon'), cloth: '#14203a', clothLight: '#1f3157', cushion: '#0f182c', rail: '#0d0f16', railLight: '#1f2433', railDark: '#05060a', trim: '#38e1ff', lines: 'rgba(56,225,255,0.55)' },
 ];
 
 export function tableTheme(id: string): TableTheme {

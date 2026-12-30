@@ -9,7 +9,7 @@ import {
   type MatchState, type Seat,
 } from '../core/rules';
 import { groupOf } from '../core/pool8';
-import { raceTo, ru } from '../core/ru';
+import { cap, points, raceTo, read, tr } from '../core/i18n';
 import { clampToZone, type HandZone, type TableGeometry } from '../core/table';
 import { sfx, setVolume, unlockAudio } from '../audio/sound';
 import { Orientations, ShotAnimator } from '../game/animator';
@@ -111,7 +111,7 @@ export class GameView {
     const settings = session.room?.settings ?? prefs().lastSettings;
     this.table = tableFor(settings);
     this.root = h('div.game');
-    this.canvas = h('canvas.table', { 'aria-label': 'Бильярдный стол' }) as HTMLCanvasElement;
+    this.canvas = h('canvas.table', { 'aria-label': tr('Більярдний стіл', 'Бильярдный стол', 'Billiards table') }) as HTMLCanvasElement;
     this.root.append(this.canvas);
     this.renderer = new Renderer3D(this.canvas, this.table, settings.tableTheme);
     this.buildHud();
@@ -176,8 +176,8 @@ export class GameView {
         this.floatReaction(m.from, m.name, m.emoji);
         break;
       case 'notice':
-        toast(m.text);
-        this.addChat('', m.text);
+        toast(read(m.text));
+        this.addChat('', read(m.text));
         break;
     }
     this.saveHosting();
@@ -193,7 +193,7 @@ export class GameView {
 
   private onRoom() {
     const room = this.session.room!;
-    this.topbar.querySelector('.room-kind')!.textContent = `${room.settings.game === 'pool8' ? 'Пул-восьмёрка' : 'Снукер'} / ${room.kind === 'online' ? `Стол ${room.code}` : room.settings.mode === 'practice' ? 'Тренировка' : room.members.some((m) => m.id === BOT_ID) ? 'С компьютером' : 'На одном телефоне'}`;
+    this.topbar.querySelector('.room-kind')!.textContent = `${room.settings.game === 'pool8' ? tr('Пул-вісімка', 'Пул-восьмёрка', '8-ball pool') : tr('Снукер', 'Снукер', 'Snooker')} / ${room.kind === 'online' ? tr(`Стіл ${room.code}`, `Стол ${room.code}`, `Table ${room.code}`) : room.settings.mode === 'practice' ? tr('Тренування', 'Тренировка', 'Practice') : room.members.some((m) => m.id === BOT_ID) ? tr('З комп’ютером', 'С компьютером', 'Vs computer') : tr('На одному телефоні', 'На одном телефоне', 'One phone')}`;
     const key = JSON.stringify([room.settings.game, room.settings.tableTheme, room.settings.mutators]);
     if (room.status === 'lobby') {
       this.match = null;
@@ -293,14 +293,14 @@ export class GameView {
     const prev = this.match;
     this.match = m;
     const key = JSON.stringify([m.settings.game, m.settings.tableTheme, m.settings.mutators]);
-    this.canvas.setAttribute('aria-label', m.settings.game === 'pool8' ? 'Стол для пула' : 'Стол для снукера');
+    this.canvas.setAttribute('aria-label', m.settings.game === 'pool8' ? tr('Стіл для пулу', 'Стол для пула', 'Pool table') : tr('Стіл для снукеру', 'Стол для снукера', 'Snooker table'));
     if (key !== this.tableKey) this.setTable(tableFor(m.settings), m.settings.tableTheme, key);
     this.clockDeadline = clockMs !== null ? performance.now() + clockMs : null;
 
     const newShot = !prev || prev.seq !== m.seq;
     if (newShot && m.lastShot && (!prev || prev.lastShot !== m.lastShot)) {
       const ls = m.lastShot;
-      if (ls.text) this.say(ls.text, !!ls.foul);
+      if (ls.text) this.say(read(ls.text), !!ls.foul);
       if (ls.foul) sfx.foul();
     }
     if (prev && (prev.frameNo !== m.frameNo || (prev.over && !m.over))) {
@@ -308,7 +308,7 @@ export class GameView {
       this.pots = [];
       this.closeOverlay();
       this.orients = new Orientations();
-      this.say(`Партия ${m.frameNo}. Разбивает ${this.nameOf(m.frame.turn)}.`, false);
+      this.say(tr(`Партія ${m.frameNo}. Розбиває ${this.nameOf(m.frame.turn)}.`, `Партия ${m.frameNo}. Разбивает ${this.nameOf(m.frame.turn)}.`, `Frame ${m.frameNo}. ${this.nameOf(m.frame.turn)} to break.`), false);
     }
 
     if (m.frame.over || m.over) this.showEndCard();
@@ -400,7 +400,7 @@ export class GameView {
     if (m.frame.ballInHand) {
       const p = this.cuePos();
       if (!canPlaceCue(this.table, m.frame.balls, p.x, p.y, this.zone())) {
-        toast(this.zone() === 'D' ? 'Поставьте биток в сектор D, не касаясь других шаров.' : this.zone() === 'kitchen' ? 'Поставьте биток за линию, не касаясь других шаров.' : 'Поставьте биток так, чтобы он не касался других шаров.');
+        toast(this.zone() === 'D' ? tr('Поставте биток у сектор D, не торкаючись інших куль.', 'Поставьте биток в сектор D, не касаясь других шаров.', 'Place the cue ball in the D, clear of other balls.') : this.zone() === 'kitchen' ? tr('Поставте биток за лінію, не торкаючись інших куль.', 'Поставьте биток за линию, не касаясь других шаров.', 'Place the cue ball behind the line, clear of other balls.') : tr('Поставте биток так, щоб він не торкався інших куль.', 'Поставьте биток так, чтобы он не касался других шаров.', 'Place the cue ball clear of other balls.'));
         this.pull = 0;
         this.renderPower();
         return;
@@ -434,11 +434,11 @@ export class GameView {
 
   /** "Ann" in singles, "Ann & Bob" in doubles. */
   private nameOf(side: Seat): string {
-    return this.chairsOf(side).map((c) => this.memberAt(c)?.name ?? `Игрок ${c + 1}`).join(' & ');
+    return this.chairsOf(side).map((c) => this.memberAt(c)?.name ?? tr(`Гравець ${c + 1}`, `Игрок ${c + 1}`, `Player ${c + 1}`)).join(' & ');
   }
 
   private playerName(chair: number): string {
-    return this.memberAt(chair)?.name ?? `Игрок ${chair + 1}`;
+    return this.memberAt(chair)?.name ?? tr(`Гравець ${chair + 1}`, `Игрок ${chair + 1}`, `Player ${chair + 1}`);
   }
 
   // ===========================================================================================
@@ -452,7 +452,7 @@ export class GameView {
     this.processQueue(now);
     if (this.awaitingEcho && now - this.awaitingEcho > 6000) {
       this.awaitingEcho = 0;
-      toast('Удар не дошёл до стола. Попробуйте ещё раз.');
+      toast(tr('Удар не дійшов до столу. Спробуйте ще раз.', 'Удар не дошёл до стола. Попробуйте ещё раз.', 'The shot did not reach the table. Try again.'));
     }
 
     let balls: Ball[];
@@ -705,17 +705,17 @@ export class GameView {
   private buildHud() {
     this.sides = [h('div.side-card'), h('div.side-card.right')];
     this.midEl = h('div.mid');
-    this.boardEl = h('div.board', { role: 'region', 'aria-label': 'Счёт' }, this.sides[0], this.midEl, this.sides[1]);
+    this.boardEl = h('div.board', { role: 'region', 'aria-label': tr('Рахунок', 'Счёт', 'Score') }, this.sides[0], this.midEl, this.sides[1]);
     this.statusEl = h('div.status', { 'aria-live': 'polite' });
     this.commentaryEl = h('div.commentary', { role: 'status' });
 
     this.menuEl = h('div.menu.panel', { hidden: true, role: 'menu' });
-    const menuBtn = h('button.icon-btn.menu-btn', { type: 'button', 'aria-label': 'Меню', title: 'Меню стола', onclick: () => this.toggleMenu() }, icon('sliders'));
-    this.chatBtn = h('button.icon-btn', { type: 'button', 'aria-label': 'Чат', onclick: () => this.toggleChat() }, icon('chat')) as HTMLButtonElement;
-    const reactBtn = h('button.icon-btn', { type: 'button', 'aria-label': 'Отправить реакцию', onclick: () => { this.reactEl.hidden = !this.reactEl.hidden; this.menuEl.hidden = true; } }, icon('smile'));
+    const menuBtn = h('button.icon-btn.menu-btn', { type: 'button', 'aria-label': tr('Меню', 'Меню', 'Menu'), title: tr('Меню столу', 'Меню стола', 'Table menu'), onclick: () => this.toggleMenu() }, icon('sliders'));
+    this.chatBtn = h('button.icon-btn', { type: 'button', 'aria-label': tr('Чат', 'Чат', 'Chat'), onclick: () => this.toggleChat() }, icon('chat')) as HTMLButtonElement;
+    const reactBtn = h('button.icon-btn', { type: 'button', 'aria-label': tr('Надіслати реакцію', 'Отправить реакцию', 'Send a reaction'), onclick: () => { this.reactEl.hidden = !this.reactEl.hidden; this.menuEl.hidden = true; } }, icon('smile'));
 
     this.chatLog = h('div.chat-log');
-    const input = h('input.input', { placeholder: 'Напишите что-нибудь', maxlength: 240, 'aria-label': 'Сообщение' }) as HTMLInputElement;
+    const input = h('input.input', { placeholder: tr('Напишіть щось', 'Напишите что-нибудь', 'Say something'), maxlength: 240, 'aria-label': tr('Повідомлення', 'Сообщение', 'Message') }) as HTMLInputElement;
     const form = h('form.row', {
       onsubmit: (e: Event) => {
         e.preventDefault();
@@ -724,26 +724,26 @@ export class GameView {
         this.session.send({ t: 'chat', text });
         input.value = '';
       },
-    }, input, h('button.btn.btn-sm', { type: 'submit' }, 'Отправить'));
+    }, input, h('button.btn.btn-sm', { type: 'submit' }, tr('Надіслати', 'Отправить', 'Send')));
     this.chatEl = h('div.drawer.panel', { hidden: true },
-      h('div.card-head', {}, h('h2', {}, 'Чат'), h('button.icon-btn', { type: 'button', 'aria-label': 'Закрыть чат', onclick: () => this.toggleChat() }, icon('x', 18))),
+      h('div.card-head', {}, h('h2', {}, tr('Чат', 'Чат', 'Chat')), h('button.icon-btn', { type: 'button', 'aria-label': tr('Закрити чат', 'Закрыть чат', 'Close chat'), onclick: () => this.toggleChat() }, icon('x', 18))),
       this.chatLog, form);
 
     this.reactEl = h('div.react-bar', { hidden: true, style: 'right: 12px; top: 64px' });
     for (const e of REACTIONS) {
-      this.reactEl.append(h('button', { type: 'button', 'aria-label': `Реакция ${e}`, onclick: () => { this.session.send({ t: 'react', emoji: e }); this.reactEl.hidden = true; } }, e));
+      this.reactEl.append(h('button', { type: 'button', 'aria-label': tr(`Реакція ${e}`, `Реакция ${e}`, `React ${e}`), onclick: () => { this.session.send({ t: 'react', emoji: e }); this.reactEl.hidden = true; } }, e));
     }
 
     this.scrimEl = h('div.scrim', { hidden: true });
     this.topbar = h('header.room-header', {},
       h('div.room-identity', {}, h('span.eight-mark', { 'aria-hidden': 'true' }, '8'),
-        h('div', {}, h('span.room-brand', {}, 'obsidian'), h('span.room-kind', {}, 'Ваш стол'))),
+        h('div', {}, h('span.room-brand', {}, 'obsidian'), h('span.room-kind', {}, tr('Ваш стіл', 'Ваш стол', 'Your table')))),
       h('div.room-actions', {}, menuBtn, reactBtn, this.chatBtn),
     );
     this.buildRails();
-    const help = h('div.table-help', {}, h('span', {}, 'Цель'), h('span', { 'aria-hidden': 'true' }, '·'), h('span', {}, 'Замах'), h('span', { 'aria-hidden': 'true' }, '·'), h('span', {}, 'Удар'), h('button', { type: 'button', onclick: () => maybeShowHowTo(true) }, icon('help', 15), 'Управление'));
+    const help = h('div.table-help', {}, h('span', {}, tr('Приціл', 'Цель', 'Aim')), h('span', { 'aria-hidden': 'true' }, '·'), h('span', {}, tr('Замах', 'Замах', 'Pull')), h('span', { 'aria-hidden': 'true' }, '·'), h('span', {}, tr('Удар', 'Удар', 'Shoot')), h('button', { type: 'button', onclick: () => maybeShowHowTo(true) }, icon('help', 15), tr('Керування', 'Управление', 'Controls')));
     this.root.append(this.topbar, h('div.scoreboard-wrap', {}, this.boardEl), this.statusEl, this.commentaryEl, this.powerRail, this.aimRail, this.menuEl, this.chatEl, this.reactEl, this.scrimEl, this.spinPad, help,
-      h('div.rotate', { role: 'status' }, icon('phone', 44), h('b', {}, 'Поверните телефон'), h('span', {}, 'Играть удобнее горизонтально. Если экран не поворачивается, отключите блокировку поворота.')));
+      h('div.rotate', { role: 'status' }, icon('phone', 44), h('b', {}, tr('Поверніть телефон', 'Поверните телефон', 'Turn your phone')), h('span', {}, tr('Грати зручніше горизонтально. Якщо екран не повертається, вимкніть блокування повороту.', 'Играть удобнее горизонтально. Если экран не поворачивается, отключите блокировку поворота.', 'The game plays sideways. If the screen does not turn, switch off rotation lock.'))));
     this.hudEls = [this.boardEl, this.statusEl, this.commentaryEl, this.powerRail, this.aimRail, help];
   }
 
@@ -752,7 +752,7 @@ export class GameView {
     // ---- power
     this.powerEl = h('div.power', {
       role: 'slider', tabindex: 0,
-      'aria-label': 'Сила. Потяните вниз и отпустите для удара.',
+      'aria-label': tr('Сила. Потягніть униз і відпустіть для удару.', 'Сила. Потяните вниз и отпустите для удара.', 'Power. Pull down and let go to shoot.'),
       'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': 0,
     }, h('div.heat'), h('div.ticks'), h('div.stick', {}, cueCanvas(20, 420)), h('div.pct.num'));
     const setPower = (e: PointerEvent) => {
@@ -778,12 +778,12 @@ export class GameView {
       else { this.pull = 0; this.renderPower(); }
     });
     this.powerEl.addEventListener('pointercancel', () => { this.drag = null; this.pull = 0; this.renderPower(); });
-    this.powerRail = h('div.rail', {}, h('span.cap', { 'aria-hidden': 'true' }, 'СИЛА'), this.powerEl);
+    this.powerRail = h('div.rail', {}, h('span.cap', { 'aria-hidden': 'true' }, tr('СИЛА', 'СИЛА', 'POWER')), this.powerEl);
 
     // ---- spin
-    this.spinEl = h('div.spin', { role: 'slider', tabindex: 0, 'aria-label': 'Винт: точка удара по битку. Клавиши W A S D.' }, h('div.tip'));
+    this.spinEl = h('div.spin', { role: 'slider', tabindex: 0, 'aria-label': tr('Гвинт: точка удару по битку. Клавіші W A S D.', 'Винт: точка удара по битку. Клавиши W A S D.', 'Spin: where the cue meets the ball. Keys W A S D.') }, h('div.tip'));
     const pad = h('div.spin', { 'aria-hidden': 'true' }, h('div.tip'));
-    this.spinPad = h('div.spin-pad', { hidden: true }, pad, h('span', {}, 'Ведите точку удара. Коснитесь рядом, чтобы закрыть.'));
+    this.spinPad = h('div.spin-pad', { hidden: true }, pad, h('span', {}, tr('Ведіть точку удару. Торкніться поруч, щоб закрити.', 'Ведите точку удара. Коснитесь рядом, чтобы закрыть.', 'Drag the contact point. Tap outside to close.')));
     this.spinPad.addEventListener('pointerdown', (e) => { if (e.target !== pad) this.spinPad.hidden = true; });
     const setSpin = (e: PointerEvent) => {
       const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -822,7 +822,7 @@ export class GameView {
     });
 
     // ---- fine-aim wheel: drag up and down to turn the cue a hair at a time
-    this.wheelEl = h('div.wheel', { role: 'slider', tabindex: 0, 'aria-label': 'Точная наводка. Крутите вверх и вниз или жмите стрелки.' }, h('div.ridges'));
+    this.wheelEl = h('div.wheel', { role: 'slider', tabindex: 0, 'aria-label': tr('Точне наведення. Крутіть угору й униз або тисніть стрілки.', 'Точная наводка. Крутите вверх и вниз или жмите стрелки.', 'Fine aim. Turn it up and down or use the arrow keys.') }, h('div.ridges'));
     let lastY = 0;
     this.wheelEl.addEventListener('pointerdown', (e) => {
       if (!this.canShoot()) return;
@@ -837,8 +837,8 @@ export class GameView {
       this.spinWheelVisual(dy);
     });
 
-    this.trayEl = h('div.tray', { 'aria-label': 'Забитые шары' });
-    this.aimRail = h('div.rail', {}, h('span.cap', { 'aria-hidden': 'true' }, 'ВИНТ'), this.spinEl, h('div.rail-low', {}, this.wheelEl, this.trayEl));
+    this.trayEl = h('div.tray', { 'aria-label': tr('Забиті кулі', 'Забитые шары', 'Potted balls') });
+    this.aimRail = h('div.rail', {}, h('span.cap', { 'aria-hidden': 'true' }, tr('ГВИНТ', 'ВИНТ', 'SPIN')), this.spinEl, h('div.rail-low', {}, this.wheelEl, this.trayEl));
     this.renderSpin();
     this.renderPower();
   }
@@ -896,7 +896,7 @@ export class GameView {
         card.classList.remove('active');
         card.append(
           h('div.faces', {}, h('span.avatar', {}, icon('target', 18))),
-          h('div.who', {}, h('div.name', {}, m?.settings.game === 'pool8' ? 'Лучшая серия' : 'Лучший брейк'), h('div.sub', {}, `Забито: ${m?.stats[0].pots ?? 0}`)),
+          h('div.who', {}, h('div.name', {}, m?.settings.game === 'pool8' ? tr('Найкраща серія', 'Лучшая серия', 'Best run') : tr('Найкращий брейк', 'Лучший брейк', 'Highest break')), h('div.sub', {}, tr(`Забито: ${m?.stats[0].pots ?? 0}`, `Забито: ${m?.stats[0].pots ?? 0}`, `Potted: ${m?.stats[0].pots ?? 0}`))),
           h('span.score', {}, String(m?.stats[0].highBreak ?? 0)),
         );
         continue;
@@ -911,28 +911,28 @@ export class GameView {
       const pool = m?.settings.game === 'pool8';
       const group = pool ? m!.frame.pool?.groups[seat] ?? null : null;
       if (m) {
-        if (pool) sub = group ? `${group === 'solid' ? 'Сплошные' : 'Полосатые'}` : m.frame.pool?.broken ? 'Открытый стол' : '';
-        if (active && m.frame.currentBreak > 0) sub = pool ? `${sub ? sub + ', ' : ''}серия ${m.frame.currentBreak}` : `Серия ${m.frame.currentBreak}`;
-        else if (doubles) sub = active ? `Бьёт ${this.playerName(upChair)}` : `Далее ${this.playerName(upChair)}`;
-        else if (active && mem?.id === BOT_ID && !this.anim) sub = 'Думает…';
-        else if (!pool && m.stats[seat].highBreak > 0) sub = `Лучшая серия ${m.stats[seat].highBreak}`;
-        if (mem && !mem.connected) sub = `${mem.name}: нет связи`;
+        if (pool) sub = group ? `${group === 'solid' ? tr('Суцільні', 'Сплошные', 'Solids') : tr('Смугасті', 'Полосатые', 'Stripes')}` : m.frame.pool?.broken ? tr('Відкритий стіл', 'Открытый стол', 'Open table') : '';
+        if (active && m.frame.currentBreak > 0) sub = pool ? tr(`${sub ? sub + ', ' : ''}серія ${m.frame.currentBreak}`, `${sub ? sub + ', ' : ''}серия ${m.frame.currentBreak}`, `${sub ? sub + ', ' : ''}run ${m.frame.currentBreak}`) : tr(`Серія ${m.frame.currentBreak}`, `Серия ${m.frame.currentBreak}`, `Break ${m.frame.currentBreak}`);
+        else if (doubles) sub = active ? tr(`Б’є ${this.playerName(upChair)}`, `Бьёт ${this.playerName(upChair)}`, `${this.playerName(upChair)} to shoot`) : tr(`Далі ${this.playerName(upChair)}`, `Далее ${this.playerName(upChair)}`, `Next: ${this.playerName(upChair)}`);
+        else if (active && mem?.id === BOT_ID && !this.anim) sub = tr('Думає…', 'Думает…', 'Thinking…');
+        else if (!pool && m.stats[seat].highBreak > 0) sub = tr(`Найкраща серія ${m.stats[seat].highBreak}`, `Лучшая серия ${m.stats[seat].highBreak}`, `Best break ${m.stats[seat].highBreak}`);
+        if (mem && !mem.connected) sub = tr(`${mem.name}: немає зв’язку`, `${mem.name}: нет связи`, `${mem.name}: offline`);
       }
       const faces = h('div.faces', {}, ...this.chairsOf(seat).map((c) => h('span.avatar', { class: doubles && c !== upChair ? 'dim' : '' }, this.memberAt(c)?.avatar ?? '·')));
       // Pool: the group's balls still on the table, as little balls.
-      const groupRack = group && m ? h('div.mini-rack', { 'aria-label': 'Осталось забить' },
+      const groupRack = group && m ? h('div.mini-rack', { 'aria-label': tr('Залишилося забити', 'Осталось забить', 'Left to pot') },
         ...m.frame.balls.filter((b) => b.on && groupOf(b.n) === group).map((b) => miniBall(b.n!))) : null;
       card.append(
         faces,
         h('div.who', {}, h('div.name', {}, this.nameOf(seat)), h('div.sub', {}, sub), groupRack),
-        h('span.score', { 'aria-label': `${this.nameOf(seat)}: ${m?.frame.scores[seat] ?? 0}${pool ? ' забито' : ' очков'}` }, String(m?.frame.scores[seat] ?? 0)),
+        h('span.score', { 'aria-label': `${this.nameOf(seat)}: ${m?.frame.scores[seat] ?? 0}${pool ? tr(' забито', ' забито', ' potted') : tr(' очок', ' очков', ' points')}` }, String(m?.frame.scores[seat] ?? 0)),
       );
     }
     this.midEl.innerHTML = '';
     if (m && !practice) {
-      this.midEl.append(h('div.fs', {}, `${m.frames[0]} – ${m.frames[1]}`), h('div.bo', {}, m.settings.bestOf > 1 ? raceTo(m.settings.bestOf) : `Партия ${m.frameNo}`));
+      this.midEl.append(h('div.fs', {}, `${m.frames[0]} – ${m.frames[1]}`), h('div.bo', {}, m.settings.bestOf > 1 ? raceTo(m.settings.bestOf) : tr(`Партія ${m.frameNo}`, `Партия ${m.frameNo}`, `Frame ${m.frameNo}`)));
     } else {
-      this.midEl.append(h('div.fs', {}, practice ? `${m?.frameNo ?? 1}` : '0 – 0'), h('div.bo', {}, practice ? 'Расклад' : 'Партии'));
+      this.midEl.append(h('div.fs', {}, practice ? `${m?.frameNo ?? 1}` : '0 – 0'), h('div.bo', {}, practice ? tr('Розклад', 'Расклад', 'Rack') : tr('Партії', 'Партии', 'Frames')));
     }
 
     // A local game has no lobby, so there the wheel follows this player's own switch in the menu.
@@ -946,9 +946,9 @@ export class GameView {
     if (!m || m.frame.over) { this.renderPower(); return; }
     const f = m.frame;
     const placing = f.ballInHand && this.controls(f.turn);
-    const where = f.hand === 'table' ? 'куда угодно' : f.hand === 'kitchen' ? 'за линию' : 'в сектор D';
-    if (placing) this.statusEl.append(h('span.tag.go.placing', {}, h('span.long', {}, practice ? '' : 'Ваш удар: '), `биток ${where}`));
-    else if (this.canShoot() && !practice) this.statusEl.append(h('span.tag.go', {}, 'Ваш удар'));
+    const where = f.hand === 'table' ? tr('будь-куди', 'куда угодно', 'anywhere') : f.hand === 'kitchen' ? tr('за лінію', 'за линию', 'behind the line') : tr('у сектор D', 'в сектор D', 'in the D');
+    if (placing) this.statusEl.append(h('span.tag.go.placing', {}, h('span.long', {}, practice ? '' : tr('Ваш удар: ', 'Ваш удар: ', 'Your shot: ')), tr(`биток ${where}`, `биток ${where}`, `cue ball ${where}`)));
+    else if (this.canShoot() && !practice) this.statusEl.append(h('span.tag.go', {}, tr('Ваш удар', 'Ваш удар', 'Your shot')));
     const pool = m.settings.game === 'pool8';
     const dot = h('span.ball-dot');
     if (pool) {
@@ -963,13 +963,13 @@ export class GameView {
     this.statusEl.append(h('span.tag.on', {}, dot, onLabel(m)));
     if (!practice && !pool) {
       const rem = pointsRemaining(f);
-      this.statusEl.append(h('span.tag', {}, `На столе ${ru(rem, 'очко', 'очка', 'очков')}`));
+      this.statusEl.append(h('span.tag', {}, tr(`На столі ${read(points(rem))}`, `На столе ${read(points(rem))}`, `${read(points(rem))} on the table`)));
       const lead = f.scores[f.turn] - f.scores[1 - f.turn];
-      if (-lead > rem) this.statusEl.append(h('span.tag.hot', {}, 'Нужны снукеры'));
+      if (-lead > rem) this.statusEl.append(h('span.tag.hot', {}, tr('Потрібні снукери', 'Нужны снукеры', 'Snookers needed')));
     }
-    if (f.respottedBlack) this.statusEl.append(h('span.tag.warn', {}, 'Решает чёрный'));
-    if (f.decision && !this.controls(f.decision.seat)) this.statusEl.append(h('span.tag.warn', {}, `Выбирает ${this.nameOf(f.decision.seat)}`));
-    if (this.replay) this.statusEl.append(h('span.tag.warn', {}, icon('replay', 14), 'Повтор'));
+    if (f.respottedBlack) this.statusEl.append(h('span.tag.warn', {}, tr('Вирішує чорна', 'Решает чёрный', 'Black decides')));
+    if (f.decision && !this.controls(f.decision.seat)) this.statusEl.append(h('span.tag.warn', {}, tr(`Обирає ${this.nameOf(f.decision.seat)}`, `Выбирает ${this.nameOf(f.decision.seat)}`, `${this.nameOf(f.decision.seat)} to choose`)));
+    if (this.replay) this.statusEl.append(h('span.tag.warn', {}, icon('replay', 14), tr('Повтор', 'Повтор', 'Replay')));
     this.statusEl.append(h('span.tag', { 'data-clock': '1', hidden: true }));
     this.renderPower();
   }
@@ -979,7 +979,7 @@ export class GameView {
     if (!el) return;
     if (this.clockDeadline === null || this.anim || this.match?.frame.over) { el.hidden = true; return; }
     const left = Math.max(0, Math.ceil((this.clockDeadline - now) / 1000));
-    const text = `Осталось ${left} с`;
+    const text = tr(`Залишилося ${left} с`, `Осталось ${left} с`, `${left} s left`);
     if (el.textContent !== text) {
       el.textContent = text;
       el.className = left <= 5 ? 'tag hot' : 'tag';
@@ -1028,13 +1028,13 @@ export class GameView {
     const foul = m.lastShot?.foul;
     const offender = this.nameOf(d.offender);
     const local = this.session.room?.kind === 'local';
-    const who = local ? this.nameOf(d.seat) : 'Вам';
-    this.openOverlay('decision', this.card('flag', foul ? `Фол: ${offender}` : 'Ваш выбор',
-      h('p', {}, foul ? `${cap(foul.reason)}. ${who}: +${ru(foul.penalty, 'очко', 'очка', 'очков')}.` : ''),
-      d.freeBall ? h('p', {}, 'Прямой удар закрыт, поэтому шар свободный: играть можно любой.') : null,
+    const who = local ? this.nameOf(d.seat) : tr('Вам', 'Вам', 'You');
+    this.openOverlay('decision', this.card('flag', foul ? tr(`Фол: ${offender}`, `Фол: ${offender}`, `Foul: ${offender}`) : tr('Ваш вибір', 'Ваш выбор', 'Your choice'),
+      h('p', {}, foul ? `${cap(read(foul.reason))}. ${who}: +${read(points(foul.penalty))}.` : ''),
+      d.freeBall ? h('p', {}, tr('Прямий удар закрито, тому куля вільна: грати можна будь-яку.', 'Прямой удар закрыт, поэтому шар свободный: играть можно любой.', 'You are snookered, so it is a free ball: play any ball.')) : null,
       h('div.actions', {},
-        h('button.btn.btn-gold', { type: 'button', onclick: () => { this.session.send({ t: 'decide', seq: m.seq, choice: 'play' }); this.closeOverlay(); } }, d.freeBall ? 'Играть свободный шар' : 'Играть отсюда'),
-        m.settings.playAgain ? h('button.btn', { type: 'button', onclick: () => { this.session.send({ t: 'decide', seq: m.seq, choice: 'putBack' }); this.closeOverlay(); } }, `Пусть бьёт ${offender}`) : null,
+        h('button.btn.btn-gold', { type: 'button', onclick: () => { this.session.send({ t: 'decide', seq: m.seq, choice: 'play' }); this.closeOverlay(); } }, d.freeBall ? tr('Грати вільну кулю', 'Играть свободный шар', 'Play the free ball') : tr('Грати звідси', 'Играть отсюда', 'Play from here')),
+        m.settings.playAgain ? h('button.btn', { type: 'button', onclick: () => { this.session.send({ t: 'decide', seq: m.seq, choice: 'putBack' }); this.closeOverlay(); } }, tr(`Нехай б’є ${offender}`, `Пусть бьёт ${offender}`, `Put ${offender} back in`)) : null,
       ),
     ));
   }
@@ -1046,30 +1046,30 @@ export class GameView {
     const seated = this.myChairs().length > 0 || this.session.isHost;
     const f = m.frame;
     if (practice) {
-      this.openOverlay('frame', this.card('trophy', 'Стол очищен',
-        h('p', {}, `Лучшая серия: ${m.stats[0].highBreak}. Забито ${m.stats[0].pots}, ударов ${m.stats[0].shots}.`),
-        h('div.actions', {}, h('button.btn.btn-gold', { type: 'button', onclick: () => this.session.send({ t: 'nextFrame', seq: m.seq }) }, 'Расставить заново')),
+      this.openOverlay('frame', this.card('trophy', tr('Стіл очищено', 'Стол очищен', 'Table cleared'),
+        h('p', {}, tr(`Найкраща серія: ${m.stats[0].highBreak}. Забито ${m.stats[0].pots}, ударів ${m.stats[0].shots}.`, `Лучшая серия: ${m.stats[0].highBreak}. Забито ${m.stats[0].pots}, ударов ${m.stats[0].shots}.`, `Best run: ${m.stats[0].highBreak}. Potted: ${m.stats[0].pots}, shots: ${m.stats[0].shots}.`)),
+        h('div.actions', {}, h('button.btn.btn-gold', { type: 'button', onclick: () => this.session.send({ t: 'nextFrame', seq: m.seq }) }, tr('Розставити знову', 'Расставить заново', 'Rack again'))),
       ));
       return;
     }
     const w = f.winner ?? 0;
     const statRows: Array<[string, (s: Seat) => string]> = [
-      ['Счёт партии', (s) => String(f.scores[s])],
-      ['Лучшая серия', (s) => String(m.stats[s].highBreak)],
-      ['Забито шаров', (s) => String(m.stats[s].pots)],
-      ['Фолы', (s) => String(m.stats[s].fouls)],
+      [tr('Рахунок партії', 'Счёт партии', 'Frame score'), (s) => String(f.scores[s])],
+      [tr('Найкраща серія', 'Лучшая серия', 'Best run'), (s) => String(m.stats[s].highBreak)],
+      [tr('Забито куль', 'Забито шаров', 'Balls potted'), (s) => String(m.stats[s].pots)],
+      [tr('Фоли', 'Фолы', 'Fouls'), (s) => String(m.stats[s].fouls)],
     ];
     const table = h('table.stats', {},
       h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, this.nameOf(0)), h('th', {}, this.nameOf(1)))),
       h('tbody', {}, ...statRows.map(([label, fn]) => h('tr', {}, h('td', {}, label), h('td.big', {}, fn(0)), h('td.big', {}, fn(1))))),
     );
     if (!m.over) {
-      this.openOverlay('frame', this.card('trophy', `Партия ${m.frameNo}: победа, ${this.nameOf(w)}`,
-        h('p', {}, `По партиям ${m.frames[0]}–${m.frames[1]}. ${raceTo(m.settings.bestOf)}.`),
+      this.openOverlay('frame', this.card('trophy', tr(`Партія ${m.frameNo}: перемога, ${this.nameOf(w)}`, `Партия ${m.frameNo}: победа, ${this.nameOf(w)}`, `Frame ${m.frameNo} won: ${this.nameOf(w)}`),
+        h('p', {}, tr(`За партіями ${m.frames[0]}–${m.frames[1]}. ${raceTo(m.settings.bestOf)}.`, `По партиям ${m.frames[0]}–${m.frames[1]}. ${raceTo(m.settings.bestOf)}.`, `Frames ${m.frames[0]}–${m.frames[1]}. ${raceTo(m.settings.bestOf)}.`)),
         table,
         h('div.actions', {}, seated
-          ? h('button.btn.btn-gold', { type: 'button', onclick: () => this.session.send({ t: 'nextFrame', seq: m.seq }) }, 'Следующая партия')
-          : h('p', {}, 'Ждём, когда игроки начнут следующую партию.')),
+          ? h('button.btn.btn-gold', { type: 'button', onclick: () => this.session.send({ t: 'nextFrame', seq: m.seq }) }, tr('Наступна партія', 'Следующая партия', 'Next frame'))
+          : h('p', {}, tr('Чекаємо, коли гравці почнуть наступну партію.', 'Ждём, когда игроки начнут следующую партию.', 'Waiting for the players to start the next frame.'))),
       ));
       return;
     }
@@ -1086,15 +1086,15 @@ export class GameView {
     const seated = this.myChairs().length > 0;
     const sideMember = (side: Seat): Member => ({ ...(this.memberAt(side) ?? { id: '', cue: 'maple', connected: true, avatar: '🎱', name: '' }), name: this.nameOf(side) });
     const players: [Member | undefined, Member | undefined] = [sideMember(0), sideMember(1)];
-    this.openOverlay('match', this.card('trophy', `Победа: ${this.nameOf(w)}, ${m.frames[w]}–${m.frames[1 - w]}`,
+    this.openOverlay('match', this.card('trophy', tr(`Перемога: ${this.nameOf(w)}, ${m.frames[w]}–${m.frames[1 - w]}`, `Победа: ${this.nameOf(w)}, ${m.frames[w]}–${m.frames[1 - w]}`, `Winner: ${this.nameOf(w)}, ${m.frames[w]}–${m.frames[1 - w]}`),
       table,
       h('div.actions', {},
-        seated ? h('button.btn.btn-gold', { type: 'button', disabled: voted && !local, onclick: () => this.session.send({ t: 'rematch' }) }, voted && !local ? `Ждём: ${waitingOn.join(', ') || 'соперник'}` : 'Реванш') : null,
-        h('button.btn', { type: 'button', onclick: () => shareResult(m, players) }, icon('share', 18), 'Поделиться'),
+        seated ? h('button.btn.btn-gold', { type: 'button', disabled: voted && !local, onclick: () => this.session.send({ t: 'rematch' }) }, voted && !local ? tr(`Чекаємо: ${waitingOn.join(', ') || 'суперник'}`, `Ждём: ${waitingOn.join(', ') || 'соперник'}`, `Waiting for ${waitingOn.join(', ') || 'opponent'}`) : tr('Реванш', 'Реванш', 'Rematch')) : null,
+        h('button.btn', { type: 'button', onclick: () => shareResult(m, players) }, icon('share', 18), tr('Поділитися', 'Поделиться', 'Share')),
       ),
       h('div.actions', {},
-        this.session.isHost && !local ? h('button.btn.btn-ghost', { type: 'button', onclick: () => this.session.send({ t: 'toLobby' }) }, 'Изменить настройки') : null,
-        h('button.btn.btn-ghost', { type: 'button', onclick: () => this.hooks.leave() }, 'Выйти из-за стола'),
+        this.session.isHost && !local ? h('button.btn.btn-ghost', { type: 'button', onclick: () => this.session.send({ t: 'toLobby' }) }, tr('Змінити налаштування', 'Изменить настройки', 'Change settings')) : null,
+        h('button.btn.btn-ghost', { type: 'button', onclick: () => this.hooks.leave() }, tr('Вийти з-за столу', 'Выйти из-за стола', 'Leave the table')),
       ),
     ));
   }
@@ -1105,18 +1105,18 @@ export class GameView {
       h('p', {}, body),
       h('div.actions', {},
         h('button.btn.btn-gold', { type: 'button', onclick: () => { this.closeOverlay(); run(); } }, ok),
-        h('button.btn', { type: 'button', onclick: () => this.closeOverlay() }, 'Играть дальше'),
+        h('button.btn', { type: 'button', onclick: () => this.closeOverlay() }, tr('Грати далі', 'Играть дальше', 'Keep playing')),
       ),
     ));
   }
 
   private lost() {
     const guest = !this.session.isHost && this.session.room?.kind === 'online';
-    this.openOverlay('lost', this.card('link', guest ? 'Связь потеряна' : 'Нет связи',
-      h('p', {}, guest ? 'Соединение с хозяином стола прервалось. Если стол ещё открыт, вернитесь и продолжите с того же места.' : 'Этот стол закрыт.'),
+    this.openOverlay('lost', this.card('link', guest ? tr('Зв’язок втрачено', 'Связь потеряна', 'Connection lost') : tr('Немає зв’язку', 'Нет связи', 'No connection'),
+      h('p', {}, guest ? tr('З’єднання з господарем столу перервалося. Якщо стіл ще відкритий, поверніться й продовжте з того самого місця.', 'Соединение с хозяином стола прервалось. Если стол ещё открыт, вернитесь и продолжите с того же места.', 'The connection to the host dropped. If the table is still open, rejoin and carry on where you left off.') : tr('Цей стіл закрито.', 'Этот стол закрыт.', 'This table is closed.')),
       h('div.actions', {},
-        guest && this.hooks.reconnect ? h('button.btn.btn-gold', { type: 'button', onclick: () => this.hooks.reconnect!() }, 'Вернуться') : null,
-        h('button.btn', { type: 'button', onclick: () => this.hooks.leave() }, 'На главную'),
+        guest && this.hooks.reconnect ? h('button.btn.btn-gold', { type: 'button', onclick: () => this.hooks.reconnect!() }, tr('Повернутися', 'Вернуться', 'Rejoin')) : null,
+        h('button.btn', { type: 'button', onclick: () => this.hooks.leave() }, tr('На головну', 'На главную', 'Main menu')),
       ),
     ));
   }
@@ -1139,34 +1139,34 @@ export class GameView {
       h('button.item', { type: 'button', role: 'menuitem', class: danger ? 'danger' : '', onclick: () => { this.menuEl.hidden = true; run(); } }, icon(ic, 18), h('span', {}, label), val ? h('span.val', {}, val) : null);
     this.menuEl.innerHTML = '';
     this.menuEl.append(
-      this.lastShot ? item('replay', 'Повтор удара', () => this.startReplay(), 'замедленно') : '',
-      item('help', 'Как играть', () => maybeShowHowTo(true)),
-      item('user', 'Профиль и настройки', () => openProfile({ onChange: () => { this.placeRails(); this.updateHud(); } })),
-      item(p.sound > 0 ? 'volume' : 'mute', 'Звук', () => {
+      this.lastShot ? item('replay', tr('Повтор удару', 'Повтор удара', 'Replay the shot'), () => this.startReplay(), tr('повільно', 'замедленно', 'slow motion')) : '',
+      item('help', tr('Як грати', 'Как играть', 'How to play'), () => maybeShowHowTo(true)),
+      item('user', tr('Профіль і налаштування', 'Профиль и настройки', 'Profile and settings'), () => openProfile({ onChange: () => { this.placeRails(); this.updateHud(); } })),
+      item(p.sound > 0 ? 'volume' : 'mute', tr('Звук', 'Звук', 'Sound'), () => {
         const v = p.sound > 0 ? 0 : 0.8;
         savePrefs({ sound: v });
         setVolume(v);
-      }, p.sound > 0 ? 'Вкл' : 'Выкл'),
-      item('swap', 'Для левшей', () => { savePrefs({ leftHanded: !p.leftHanded }); this.placeRails(); }, p.leftHanded ? 'Вкл' : 'Выкл'),
-      room?.kind === 'local' ? item('target', 'Точная наводка', () => {
+      }, p.sound > 0 ? tr('Увімк.', 'Вкл', 'On') : tr('Вимк.', 'Выкл', 'Off')),
+      item('swap', tr('Для лівшів', 'Для левшей', 'Left-handed'), () => { savePrefs({ leftHanded: !p.leftHanded }); this.placeRails(); }, p.leftHanded ? tr('Увімк.', 'Вкл', 'On') : tr('Вимк.', 'Выкл', 'Off')),
+      room?.kind === 'local' ? item('target', tr('Точне наведення', 'Точная наводка', 'Fine aim'), () => {
         savePrefs({ lastSettings: { ...p.lastSettings, fineAim: !p.lastSettings.fineAim } });
         this.updateHud();
-      }, p.lastSettings.fineAim ? 'Вкл' : 'Выкл') : '',
-      item('hash', 'Цифры на шарах', () => savePrefs({ ballLabels: !p.ballLabels }), p.ballLabels ? 'Вкл' : 'Выкл'),
-      document.fullscreenEnabled ? item('phone', 'На весь экран', () => {
+      }, p.lastSettings.fineAim ? tr('Увімк.', 'Вкл', 'On') : tr('Вимк.', 'Выкл', 'Off')) : '',
+      item('hash', tr('Цифри на кулях', 'Цифры на шарах', 'Numbers on balls'), () => savePrefs({ ballLabels: !p.ballLabels }), p.ballLabels ? tr('Увімк.', 'Вкл', 'On') : tr('Вимк.', 'Выкл', 'Off')),
+      document.fullscreenEnabled ? item('phone', tr('На весь екран', 'На весь экран', 'Full screen'), () => {
         const lock = () => (screen.orientation as unknown as { lock?: (o: string) => Promise<void> })?.lock?.('landscape');
         void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().then(lock)).catch(() => {});
-      }, document.fullscreenElement ? 'Вкл' : 'Выкл') : '',
+      }, document.fullscreenElement ? tr('Увімк.', 'Вкл', 'On') : tr('Вимк.', 'Выкл', 'Off')) : '',
       h('div.sep'),
-      playing && this.myChairs().length ? item('flag', 'Сдать партию', () => {
+      playing && this.myChairs().length ? item('flag', tr('Здати партію', 'Сдать партию', 'Concede frame'), () => {
         const seat = this.session.room?.kind === 'local' ? m!.frame.turn : this.session.mySides()[0];
-        this.confirmCard('Сдать эту партию?', `Победа достанется сопернику: ${this.nameOf((1 - seat) as Seat)}.`, 'Сдать', () => this.session.send({ t: 'concede', seq: m!.seq, seat }));
+        this.confirmCard(tr('Здати цю партію?', 'Сдать эту партию?', 'Concede this frame?'), tr(`Перемога дістанеться супернику: ${this.nameOf((1 - seat) as Seat)}.`, `Победа достанется сопернику: ${this.nameOf((1 - seat) as Seat)}.`, `The frame goes to ${this.nameOf((1 - seat) as Seat)}.`), tr('Здати', 'Сдать', 'Concede'), () => this.session.send({ t: 'concede', seq: m!.seq, seat }));
       }) : '',
       this.session.isHost && room?.kind === 'online' && room.status === 'playing'
-        ? item('sliders', 'К настройкам стола', () => this.confirmCard('Закончить матч?', 'Все вернутся к настройкам стола, где можно изменить правила.', 'Закончить', () => this.session.send({ t: 'toLobby' })))
+        ? item('sliders', tr('До налаштувань столу', 'К настройкам стола', 'Table settings'), () => this.confirmCard(tr('Закінчити матч?', 'Закончить матч?', 'End the match?'), tr('Усі повернуться до налаштувань столу, де можна змінити правила.', 'Все вернутся к настройкам стола, где можно изменить правила.', 'Everyone goes back to the table settings, where you can change the rules.'), tr('Закінчити', 'Закончить', 'End match'), () => this.session.send({ t: 'toLobby' })))
         : '',
-      item('logout', 'Выйти из-за стола', () => this.confirmCard('Выйти из-за стола?', this.session.isHost && room?.kind === 'online' ? 'Вы хозяин, поэтому стол закроется для всех.' : 'Вернуться можно по той же ссылке.', 'Выйти', () => this.hooks.leave()), '', true),
-      h('div.credit', {}, 'Автор: ', h('a', { href: 'https://github.com/AtharvaLakhe', target: '_blank', rel: 'noopener' }, 'Atharva Lakhe'), ' · ', h('a', { href: REPO_URL, target: '_blank', rel: 'noopener' }, 'GitHub')),
+      item('logout', tr('Вийти з-за столу', 'Выйти из-за стола', 'Leave the table'), () => this.confirmCard(tr('Вийти з-за столу?', 'Выйти из-за стола?', 'Leave the table?'), this.session.isHost && room?.kind === 'online' ? tr('Ви господар, тому стіл закриється для всіх.', 'Вы хозяин, поэтому стол закроется для всех.', 'You are the host, so the table will close for everyone.') : tr('Повернутися можна за тим самим посиланням.', 'Вернуться можно по той же ссылке.', 'You can come back with the same link.'), tr('Вийти', 'Выйти', 'Leave'), () => this.hooks.leave()), '', true),
+      h('div.credit', {}, tr('Автор: ', 'Автор: ', 'Author: '), h('a', { href: 'https://github.com/AtharvaLakhe', target: '_blank', rel: 'noopener' }, 'Atharva Lakhe'), ' · ', h('a', { href: REPO_URL, target: '_blank', rel: 'noopener' }, 'GitHub')),
     );
     this.menuEl.hidden = false;
     this.chatEl.hidden = true;
@@ -1260,13 +1260,10 @@ function miniBall(n: number): HTMLElement {
   return el;
 }
 
-function cap(s: string) {
-  return s.charAt(0).toUpperCase() + s.slice(1);
-}
 
 function spinWords(x: number, y: number): string {
-  if (Math.abs(x) < 0.05 && Math.abs(y) < 0.05) return 'По центру';
-  const v = y > 0.15 ? 'накат' : y < -0.15 ? 'оттяжка' : '';
-  const s = x > 0.15 ? 'правый винт' : x < -0.15 ? 'левый винт' : '';
-  return [v, s].filter(Boolean).join(' и ') || 'По центру';
+  if (Math.abs(x) < 0.05 && Math.abs(y) < 0.05) return tr('По центру', 'По центру', 'Centre');
+  const v = y > 0.15 ? tr('накат', 'накат', 'topspin') : y < -0.15 ? tr('відтяжка', 'оттяжка', 'backspin') : '';
+  const s = x > 0.15 ? tr('правий гвинт', 'правый винт', 'right spin') : x < -0.15 ? tr('лівий гвинт', 'левый винт', 'left spin') : '';
+  return [v, s].filter(Boolean).join(tr(' і ', ' и ', ' and ')) || tr('По центру', 'По центру', 'Centre');
 }

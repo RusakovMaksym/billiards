@@ -4,7 +4,7 @@
 import { buildTable, BALL_VALUE, COLOR_ORDER, DEFAULT_TUNING, inZone, type BallKind, type Game, type HandZone, type SnookerColour, type TableGeometry, type TableTuning } from './table';
 import type { Ball, ShotRecord } from './physics';
 import { poolBallOn, poolOnLabel, rackPool, resolvePool, type PoolState } from './pool8';
-import { BALL_NAME, ru } from './ru';
+import { balls as ballCount, BALL_NAME, cap, capText, glue, list, points as pointCount, read, say, tr, type Text } from './i18n';
 
 export type Seat = 0 | 1;
 export type Phase = 'reds' | 'color' | 'sequence';
@@ -64,7 +64,7 @@ export function tableFor(s: MatchSettings): TableGeometry {
   return buildTable(tuningFor(s), s.game ?? 'snooker');
 }
 
-export interface Foul { penalty: number; reason: string }
+export interface Foul { penalty: number; reason: Text }
 
 export interface ShotSummary {
   seat: Seat;
@@ -72,7 +72,7 @@ export interface ShotSummary {
   potted: BallKind[];
   foul: Foul | null;
   /** Short line for the commentary strip. */
-  text: string;
+  text: Text | null;
   freeBallUsed: boolean;
 }
 
@@ -241,13 +241,13 @@ export function isBallOn(f: FrameState, kind: BallKind): boolean {
 
 /** Human description of what the shooter should hit. */
 export function ballOnLabel(f: FrameState): string {
-  if (f.freeBall) return 'Свободный шар';
+  if (f.freeBall) return tr('Вільна куля', 'Свободный шар', 'Free ball');
   switch (f.phase) {
-    case 'reds': return 'Красный';
-    case 'color': return 'Любой цветной';
+    case 'reds': return tr('Червона', 'Красный', 'Red');
+    case 'color': return tr('Будь-яка кольорова', 'Любой цветной', 'Any colour');
     case 'sequence': {
       const t = sequenceTarget(f.balls);
-      return t ? cap(BALL_NAME[t]) : '';
+      return t ? cap(read(BALL_NAME[t])) : '';
     }
   }
 }
@@ -409,14 +409,14 @@ export function resolveShot(prev: MatchState, record: ShotRecord, finalBalls: Ba
   };
 
   let penalty = 0;
-  const reasons: string[] = [];
-  const addFoul = (value: number, reason: string) => {
+  const reasons: Text[] = [];
+  const addFoul = (value: number, reason: Text) => {
     penalty = Math.max(penalty, 4, value);
-    if (!reasons.includes(reason)) reasons.push(reason);
+    if (!reasons.some((r) => r.en === reason.en)) reasons.push(reason);
   };
 
-  if (firstHit === null) addFoul(onValue, 'промах мимо всех шаров');
-  else if (!hitIsOn(firstHit, record.firstHit!)) addFoul(Math.max(onValue, BALL_VALUE[firstHit]), `первым задет ${BALL_NAME[firstHit]} шар`);
+  if (firstHit === null) addFoul(onValue, say('промах повз усі кулі', 'промах мимо всех шаров', 'no ball hit'));
+  else if (!hitIsOn(firstHit, record.firstHit!)) addFoul(Math.max(onValue, BALL_VALUE[firstHit]), firstTouched(BALL_NAME[firstHit]));
 
   // Which pots are legal.
   for (const id of objectPots) {
@@ -426,17 +426,17 @@ export function resolveShot(prev: MatchState, record: ShotRecord, finalBalls: Ba
     else if (f.phase === 'reds') legal = k === 'red';
     else if (f.phase === 'color') legal = isColor(k) && record.firstHit === id;
     else legal = k === target;
-    if (!legal) addFoul(Math.max(onValue, BALL_VALUE[k]), `забит ${BALL_NAME[k]} шар`);
+    if (!legal) addFoul(Math.max(onValue, BALL_VALUE[k]), wronglyPotted(BALL_NAME[k]));
   }
-  if (cuePotted) addFoul(onValue, 'биток в лузе');
+  if (cuePotted) addFoul(onValue, say('биток у лузі', 'биток в лузе', 'cue ball potted'));
 
-  const summary: ShotSummary = { seat: shooter, points: 0, potted, foul: null, text: '', freeBallUsed: freeBallId !== null };
+  const summary: ShotSummary = { seat: shooter, points: 0, potted, foul: null, text: null, freeBallUsed: freeBallId !== null };
   f.freeBall = false;
   f.decision = null;
 
   if (penalty > 0) {
     // ----- Foul -----
-    summary.foul = { penalty, reason: reasons.join(', ') };
+    summary.foul = { penalty, reason: list(reasons) };
     stats.fouls++;
     endBreak(m, shooter);
     f.currentBreak = 0;
@@ -452,7 +452,7 @@ export function resolveShot(prev: MatchState, record: ShotRecord, finalBalls: Ba
 
     const onlyBlackWasLeft = prev.frame.phase === 'sequence' && target === 'black';
     if (onlyBlackWasLeft && !practice) {
-      summary.text = `Фол: ${summary.foul.reason}. Штраф ${ru(penalty, 'очко', 'очка', 'очков')}.`;
+      summary.text = foulText(summary.foul);
       finishFrame(m, opts, summary);
       return m;
     }
@@ -464,7 +464,7 @@ export function resolveShot(prev: MatchState, record: ShotRecord, finalBalls: Ba
       const freeBall = m.settings.freeBall && !f.ballInHand && isSnookered(table, f);
       if (m.settings.playAgain || freeBall) f.decision = { seat: other, offender: shooter, freeBall };
     }
-    summary.text = practice ? `Фол: ${summary.foul.reason}.` : `Фол: ${summary.foul.reason}. Штраф ${ru(penalty, 'очко', 'очка', 'очков')}.`;
+    summary.text = practice ? glue(say('Фол: ', 'Фол: ', 'Foul: '), summary.foul.reason, '.') : foulText(summary.foul);
     m.lastShot = summary;
     m.seq++;
     return m;
@@ -509,7 +509,7 @@ export function resolveShot(prev: MatchState, record: ShotRecord, finalBalls: Ba
       return m;
     }
     if (practice && !balls.some((b) => b.on && b.id !== 0)) {
-      summary.text = `Стол очищен, серия ${f.currentBreak}.`;
+      summary.text = glue(say('Стіл очищено, серія ', 'Стол очищен, серия ', 'Table cleared, break of '), f.currentBreak, '.');
       finishFrame(m, opts, summary);
       return m;
     }
@@ -519,7 +519,7 @@ export function resolveShot(prev: MatchState, record: ShotRecord, finalBalls: Ba
     f.turn = other;
     if (other !== shooter) endVisit(m, shooter);
     f.currentBreak = 0;
-    summary.text = firstHit ? 'Мимо лузы.' : '';
+    summary.text = firstHit ? say('Повз лузу.', 'Мимо лузы.', 'No pot.') : null;
   }
 
   m.lastShot = summary;
@@ -570,7 +570,7 @@ function finishFrame(m: MatchState, opts: ResolveOptions, summary: ShotSummary) 
     f.currentBreak = 0;
     f.decision = null;
     f.turn = ((opts.random ?? Math.random)() < 0.5 ? 0 : 1) as Seat;
-    summary.text = `${summary.text} Счёт равный: решает чёрный шар.`.trim();
+    summary.text = glue(summary.text, say(' Рахунок рівний: вирішує чорна куля.', ' Счёт равный: решает чёрный шар.', ' Scores are level: the black decides.'));
     m.lastShot = summary;
     m.seq++;
     return;
@@ -631,7 +631,7 @@ export function concede(prev: MatchState, seat: Seat): MatchState {
   f.decision = null;
   m.frames[winner]++;
   if (m.frames[winner] > m.settings.bestOf / 2) { m.over = true; m.winner = winner; }
-  m.lastShot = { seat, points: 0, potted: [], foul: null, text: 'Партия сдана.', freeBallUsed: false };
+  m.lastShot = { seat, points: 0, potted: [], foul: null, text: say('Партію здано.', 'Партия сдана.', 'Frame conceded.'), freeBallUsed: false };
   m.seq++;
   return m;
 }
@@ -648,7 +648,7 @@ export function timeOut(prev: MatchState): MatchState {
     f.currentBreak = 0;
     f.ballInHand = true;
     f.hand = 'table';
-    m.lastShot = { seat: shooter, points: 0, potted: [], foul: { penalty: 0, reason: 'время вышло' }, text: 'Время вышло. Биток с руки.', freeBallUsed: false };
+    m.lastShot = { seat: shooter, points: 0, potted: [], foul: { penalty: 0, reason: say('час вийшов', 'время вышло', 'out of time') }, text: say('Час вийшов. Биток з руки.', 'Время вышло. Биток с руки.', 'Out of time. Ball in hand.'), freeBallUsed: false };
     m.seq++;
     return m;
   }
@@ -667,17 +667,18 @@ export function timeOut(prev: MatchState): MatchState {
   f.freeBall = false;
   f.decision = null;
   f.phase = redsLeft(f.balls) > 0 ? 'reds' : 'sequence';
-  m.lastShot = { seat: shooter, points: 0, potted: [], foul: { penalty, reason: 'время вышло' }, text: `Время вышло. Штраф ${ru(penalty, 'очко', 'очка', 'очков')}.`, freeBallUsed: false };
+  m.lastShot = { seat: shooter, points: 0, potted: [], foul: { penalty, reason: say('час вийшов', 'время вышло', 'out of time') }, text: glue(say('Час вийшов. Штраф: ', 'Время вышло. Штраф: ', 'Out of time. Penalty: '), pointCount(penalty), '.'), freeBallUsed: false };
   m.seq++;
   return m;
 }
 
-function potText(potted: BallKind[], points: number, brk: number): string {
-  const what = potted.length === 1 ? cap(BALL_NAME[potted[0]]) : ru(potted.length, 'шар', 'шара', 'шаров');
-  const milestone = brk >= 147 ? ' Максимум!' : brk >= 100 && brk - points < 100 ? ' Сотня!' : brk >= 50 && brk - points < 50 ? ' Полсотни!' : '';
-  return `${what}, +${points}. Серия ${brk}.${milestone}`;
+function potText(potted: BallKind[], points: number, brk: number): Text {
+  const what = potted.length === 1 ? capText(BALL_NAME[potted[0]]) : ballCount(potted.length);
+  const milestone = brk >= 147 ? say(' Максимум!', ' Максимум!', ' Maximum!') : brk >= 100 && brk - points < 100 ? say(' Сотня!', ' Сотня!', ' Century!') : brk >= 50 && brk - points < 50 ? say(' Пів сотні!', ' Полсотни!', ' Half-century!') : null;
+  return glue(what, `, +${points}. `, say('Серія', 'Серия', 'Break'), ` ${brk}.`, milestone);
 }
 
-function cap(s: string) {
-  return s.charAt(0).toUpperCase() + s.slice(1);
-}
+const foulText = (foul: Foul): Text =>
+  glue(say('Фол: ', 'Фол: ', 'Foul: '), foul.reason, say('. Штраф: ', '. Штраф: ', '. Penalty: '), pointCount(foul.penalty), '.');
+const firstTouched = (b: Text): Text => say(`першою зачеплено кулю: ${b.uk}`, `первым задет ${b.ru} шар`, `${b.en} hit first`);
+const wronglyPotted = (b: Text): Text => say(`забито кулю: ${b.uk}`, `забит ${b.ru} шар`, `${b.en} potted`);

@@ -1,5 +1,6 @@
 // The client side of a room: what the UI talks to, whether the host is this browser or a friend's.
 
+import { tr } from '../core/i18n';
 import { makeCode, type ClientMsg, type HostMsg, type Profile, type RoomState } from './protocol';
 import { HostRoom } from './host';
 import { hostOnline, joinOnline, type OnlineHost } from './peer';
@@ -90,7 +91,7 @@ export function createLocal(profile: Profile, settings: MatchSettings, second?: 
   else if (bot) {
     host.seatLocal([id, null, null, null]);
     host.addBot(bot);
-  } else host.seatLocal([id, 'local-2', null, null], second ?? { name: 'Игрок 2', avatar: '🐼', cue: 'ebony' });
+  } else host.seatLocal([id, 'local-2', null, null], second ?? { name: tr('Гравець 2', 'Игрок 2', 'Player 2'), avatar: '🐼', cue: 'ebony' });
   const s = attachLocal(host, profile, () => {});
   queueMicrotask(() => host.start());
   return s;
@@ -124,7 +125,7 @@ export async function createOnline(profile: Profile, settings: MatchSettings, sa
     if (signal?.aborted) { host.destroy(); online.close(); signal.throwIfAborted(); }
     return attachLocal(host, profile, () => online.close());
   }
-  throw lastErr ?? new Error('Не удалось открыть стол');
+  throw lastErr ?? new Error('could not open a table');
 }
 
 export async function joinRoom(code: string, profile: Profile, signal?: AbortSignal): Promise<Session> {

@@ -1,3 +1,4 @@
+import type { Text } from '../core/i18n';
 import type { Ball, ShotParams } from '../core/physics';
 import type { MatchSettings, MatchState, Seat } from '../core/rules';
 
@@ -58,9 +59,9 @@ export type HostMsg =
   | { t: 'aim'; seat: number; aim: AimState }
   | { t: 'chat'; from: string; name: string; text: string }
   | { t: 'react'; from: string; name: string; emoji: string }
-  | { t: 'notice'; text: string };
+  | { t: 'notice'; text: Text };
 
-export const PEER_PREFIX = 'obsidian-ru-v5-';
+export const PEER_PREFIX = 'obsidian-ru-v6-';
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
 export function makeCode(): string {

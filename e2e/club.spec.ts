@@ -6,7 +6,7 @@ test.beforeEach(async ({ page }) => {
   // full-resolution visual QA is performed separately through the browser plugin.
   await page.addInitScript(() => Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: .5 }));
   await page.addInitScript(() => localStorage.setItem('baize.prefs.v1', JSON.stringify({
-    profile: { name: 'Alex', avatar: '🦉', cue: 'maple' }, seenHowTo: true, sound: 0,
+    profile: { name: 'Alex', avatar: '🦉', cue: 'maple' }, seenHowTo: true, sound: 0, lang: 'ru',
   })));
   await page.goto('/');
 });
@@ -284,4 +284,37 @@ test.describe('on a phone', () => {
     await expect(page.locator('.spin').first()).toBeVisible();
     await expect(page.locator('.wheel')).toBeHidden();
   });
+});
+
+test('the menu opens in Ukrainian and switches language, which is remembered', async ({ browser, baseURL }) => {
+  const page = await browser.newPage({ baseURL, locale: 'en-US', viewport: { width: 844, height: 390 } });
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Створити стіл', exact: true })).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'uk');
+  await page.getByRole('textbox', { name: 'Ваше ім’я' }).fill('Олена');
+  await page.getByRole('button', { name: 'English', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Create a table', exact: true })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Your name' })).toHaveValue('Олена');
+  await expect(page.getByRole('button', { name: 'English', exact: true })).toBeFocused();
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Create a table', exact: true })).toBeVisible();
+  for (const [name, button] of [['Українська', 'Створити стіл'], ['Русский', 'Создать стол']]) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await expect(page.getByRole('button', { name: button, exact: true })).toBeVisible();
+    expect(await page.evaluate(() => { const el = document.querySelector('.home')!; return [el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight]; })).toEqual([0, 0]);
+  }
+  await page.close();
+});
+
+test('a guest opening a link can pick a language before giving a name', async ({ browser, baseURL }) => {
+  const page = await browser.newPage({ baseURL });
+  await page.goto('/#/t/ABC234');
+  const card = page.getByRole('dialog');
+  await expect(card).toContainText('Сідайте до столу');
+  await card.getByRole('textbox').fill('Sam');
+  await card.getByRole('button', { name: 'English', exact: true }).click();
+  await expect(card).toContainText('Take a seat');
+  await expect(card.getByRole('textbox')).toHaveValue('Sam');
+  await expect(page).toHaveURL(/#\/t\/ABC234$/);
+  await page.close();
 });

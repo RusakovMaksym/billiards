@@ -8,7 +8,7 @@
 import type { Ball, ShotRecord } from './physics';
 import { cloneMatch, endVisit, type MatchState, type ResolveOptions, type Seat, type ShotSummary } from './rules';
 import { inZone, type TableGeometry } from './table';
-import { GROUP_NAME, ru } from './ru';
+import { balls as ballCount, cap, glue, GROUP_NAME, list, read, say, tr, type Text } from './i18n';
 
 export type Group = 'solid' | 'stripe';
 
@@ -23,7 +23,6 @@ export interface PoolState {
 export const groupOf = (n: number | null | undefined): Group | 'eight' | null =>
   n == null ? null : n === 8 ? 'eight' : n < 8 ? 'solid' : 'stripe';
 
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** A rack of fifteen: the 1 at the apex, the 8 in the middle, one of each group in the back corners. */
 export function rackPool(table: TableGeometry, random: () => number = Math.random): Ball[] {
@@ -78,10 +77,10 @@ export function poolBallOn(f: { balls: Ball[]; pool?: PoolState }, b: Ball, side
 
 export function poolOnLabel(f: { balls: Ball[]; pool?: PoolState; turn: Seat }): string {
   const ps = f.pool;
-  if (!ps?.broken) return 'Разбой';
+  if (!ps?.broken) return tr('Розбій', 'Разбой', 'Break');
   const g = ps.groups[f.turn];
-  if (!g) return 'Открытый стол';
-  return remaining(f.balls, g) > 0 ? cap(GROUP_NAME[g]) : 'Восьмёрка';
+  if (!g) return tr('Відкритий стіл', 'Открытый стол', 'Open table');
+  return remaining(f.balls, g) > 0 ? cap(read(GROUP_NAME[g])) : tr('Вісімка', 'Восьмёрка', '8-ball');
 }
 
 export function poolLeft(f: { balls: Ball[]; pool?: PoolState }, side: Seat): number | null {
@@ -135,13 +134,14 @@ export function resolvePool(prev: MatchState, record: ShotRecord, finalBalls: Ba
   const objects = potted.filter((b) => b.kind === 'pool' && b.n !== 8);
   stats.pots += objects.length;
 
-  const reasons: string[] = [];
-  if (!first) reasons.push('промах мимо всех шаров');
-  else if (!breakShot && !poolBallOn(prev.frame, first, shooter)) reasons.push(first.n === 8 ? 'первой задета восьмёрка' : `первым задет ${first.n! < 8 ? 'сплошной' : 'полосатый'} шар`);
-  if (cuePotted) reasons.push('биток в лузе');
+  const reasons: Text[] = [];
+  if (!first) reasons.push(say('промах повз усі кулі', 'промах мимо всех шаров', 'no ball hit'));
+  else if (!breakShot && !poolBallOn(prev.frame, first, shooter)) reasons.push(first.n === 8 ? say('першою зачеплено вісімку', 'первой задета восьмёрка', '8-ball hit first')
+    : first.n! < 8 ? say('першою зачеплено суцільну кулю', 'первым задет сплошной шар', 'solid hit first') : say('першою зачеплено смугасту кулю', 'первым задет полосатый шар', 'stripe hit first'));
+  if (cuePotted) reasons.push(say('биток у лузі', 'биток в лузе', 'cue ball potted'));
   const foul = reasons.length > 0;
 
-  const summary: ShotSummary = { seat: shooter, points: objects.length, potted: potted.map((b) => b.kind), foul: foul ? { penalty: 0, reason: reasons.join(', ') } : null, text: '', freeBallUsed: false };
+  const summary: ShotSummary = { seat: shooter, points: objects.length, potted: potted.map((b) => b.kind), foul: foul ? { penalty: 0, reason: list(reasons) } : null, text: null, freeBallUsed: false };
   f.decision = null;
   f.freeBall = false;
 
@@ -163,7 +163,7 @@ export function resolvePool(prev: MatchState, record: ShotRecord, finalBalls: Ba
     const g = groupOf(objects[0].n) as Group;
     ps.groups[shooter] = g;
     ps.groups[other] = g === 'solid' ? 'stripe' : 'solid';
-    summary.text = `Группа игрока: ${GROUP_NAME[g]}.`;
+    summary.text = glue(say('Група гравця: ', 'Группа игрока: ', 'Now playing '), GROUP_NAME[g], '.');
   };
 
   if (foul) stats.fouls++;
@@ -171,19 +171,19 @@ export function resolvePool(prev: MatchState, record: ShotRecord, finalBalls: Ba
   // ---- the break
   if (breakShot) {
     ps.broken = true;
-    if (eight) { spot(table, balls, eight); summary.text = 'Восьмёрка упала при разбое и возвращается на стол.'; }
+    if (eight) { spot(table, balls, eight); summary.text = say('Вісімка впала під час розбою й повертається на стіл.', 'Восьмёрка упала при разбое и возвращается на стол.', 'The 8 dropped on the break and is back on the table.'); }
     if (foul) {
       if (cuePotted) returnCue(table, balls);
       pass('kitchen');
-      summary.text = `${summary.text} Фол при разбое: ${reasons.join(', ')}. Биток с руки за линией.`.trim();
+      summary.text = glue(summary.text, say(' Фол під час розбою: ', ' Фол при разбое: ', ' Foul on the break: '), list(reasons), say('. Биток з руки за лінією.', '. Биток с руки за линией.', '. Ball in hand behind the line.'));
     } else if (objects.length > 0) {
       assignGroups();
       f.currentBreak = objects.length;
       f.ballInHand = false;
-      summary.text = `${summary.text} С разбоя: ${ru(objects.length, 'шар', 'шара', 'шаров')}.${ps.groups[shooter] ? '' : ' Стол открыт.'}`.trim();
+      summary.text = glue(summary.text, say(' З розбою: ', ' С разбоя: ', ' On the break: '), ballCount(objects.length), '.', ps.groups[shooter] ? null : say(' Стіл відкритий.', ' Стол открыт.', ' Open table.'));
     } else {
       pass(null);
-      summary.text = summary.text || 'С разбоя ничего не упало. Стол открыт.';
+      summary.text = summary.text ?? say('З розбою нічого не впало. Стіл відкритий.', 'С разбоя ничего не упало. Стол открыт.', 'Nothing down on the break. Open table.');
     }
     tally();
     m.lastShot = summary;
@@ -196,14 +196,16 @@ export function resolvePool(prev: MatchState, record: ShotRecord, finalBalls: Ba
     const wasOn = poolBallOn(prev.frame, eight, shooter);
     if (practice) {
       if (!balls.some((b) => b.on && b.kind === 'pool')) {
-        summary.text = 'Стол очищен.';
+        summary.text = say('Стіл очищено.', 'Стол очищен.', 'Table cleared.');
         return finish(m, shooter, summary);
       }
       spot(table, balls, eight);
-      summary.text = 'Восьмёрка упала рано и возвращается на стол.';
+      summary.text = say('Вісімка впала зарано й повертається на стіл.', 'Восьмёрка упала рано и возвращается на стол.', 'The 8 dropped early and is back on the table.');
     } else {
       const win = wasOn && !foul;
-      summary.text = win ? 'Восьмёрка в лузе, партия выиграна!' : foul ? `Восьмёрка забита с фолом (${reasons.join(', ')}). Партия проиграна.` : 'Восьмёрка забита слишком рано. Партия проиграна.';
+      summary.text = win ? say('Вісімка в лузі, партію виграно!', 'Восьмёрка в лузе, партия выиграна!', 'The 8 is down, frame won!')
+        : foul ? glue(say('Вісімку забито з фолом (', 'Восьмёрка забита с фолом (', '8-ball potted on a foul ('), list(reasons), say('). Партію програно.', '). Партия проиграна.', '). Frame lost.'))
+          : say('Вісімку забито зарано. Партію програно.', 'Восьмёрка забита слишком рано. Партия проиграна.', '8-ball potted too early. Frame lost.');
       tally();
       return finish(m, win ? shooter : other, summary);
     }
@@ -212,7 +214,7 @@ export function resolvePool(prev: MatchState, record: ShotRecord, finalBalls: Ba
   if (foul) {
     if (cuePotted) returnCue(table, balls);
     pass('table');
-    summary.text = `Фол: ${reasons.join(', ')}. Биток с руки.`;
+    summary.text = glue(say('Фол: ', 'Фол: ', 'Foul: '), list(reasons), say('. Биток з руки.', '. Биток с руки.', '. Ball in hand.'));
   } else {
     // An open table is decided by the first ball legally potted.
     assignGroups();
@@ -223,14 +225,16 @@ export function resolvePool(prev: MatchState, record: ShotRecord, finalBalls: Ba
     if (scored > 0) {
       f.currentBreak += scored;
       if (f.currentBreak > stats.highBreak) stats.highBreak = f.currentBreak;
-      if (!summary.text) summary.text = objects.length === 1 ? `Шар ${objects[0].n} в лузе.` : `В лузе ${ru(objects.length, 'шар', 'шара', 'шаров')}.`;
+      if (!summary.text) summary.text = objects.length === 1
+        ? glue(say('Куля ', 'Шар ', 'Ball '), objects[0].n!, say(' у лузі.', ' в лузе.', ' is down.'))
+        : glue(say('У лузі ', 'В лузе ', 'Potted '), ballCount(objects.length), '.');
     } else {
       pass(null);
-      if (!summary.text) summary.text = objects.length ? 'Упал только чужой шар.' : 'Мимо лузы.';
+      if (!summary.text) summary.text = objects.length ? say('Впала лише чужа куля.', 'Упал только чужой шар.', "Only the opponent's ball dropped.") : say('Повз лузу.', 'Мимо лузы.', 'No pot.');
     }
   }
   if (practice && !balls.some((b) => b.on && b.kind === 'pool')) {
-    summary.text = 'Стол очищен.';
+    summary.text = say('Стіл очищено.', 'Стол очищен.', 'Table cleared.');
     return finish(m, shooter, summary);
   }
   tally();

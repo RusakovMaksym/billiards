@@ -261,3 +261,9 @@
   .card table th, .card table td { padding-top: 5px; padding-bottom: 5px; }
   .card .actions .btn { min-height: 42px; }
 }
+
+/* Language switch */
+.home-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.langs { display: inline-flex; justify-self: start; gap: 2px; padding: 2px; border: 1px solid #3a4b6d; border-radius: 10px; }
+.langs button { min-width: 44px; min-height: 36px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--text-3); font: 500 13px/1 var(--body, inherit); cursor: pointer; }
+.langs button[aria-pressed='true'] { background: #2b3d63; color: #fff; }

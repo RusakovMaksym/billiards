@@ -7,16 +7,17 @@ import {
   ballOn, canPlaceCue, resolveShot, tableFor,
   type MatchState, type Seat,
 } from './rules';
+import { say, type Text } from './i18n';
 import type { Pocket, TableGeometry } from './table';
 
 export type BotLevel = 'easy' | 'medium' | 'hard';
 
 export const BOT_ID = 'bot';
 
-export const BOT_PROFILES: Record<BotLevel, { name: string; avatar: string; cue: string }> = {
-  easy: { name: 'Новичок Рая', avatar: '🐣', cue: 'candy' },
-  medium: { name: 'Клубный Карло', avatar: '🦉', cue: 'maple' },
-  hard: { name: 'Профи Петра', avatar: '🦅', cue: 'carbon' },
+export const BOT_PROFILES: Record<BotLevel, { name: Text; avatar: string; cue: string }> = {
+  easy: { name: say('Новачок Рая', 'Новичок Рая', 'Rookie Rae'), avatar: '🐣', cue: 'candy' },
+  medium: { name: say('Клубний Карло', 'Клубный Карло', 'Club Carlo'), avatar: '🦉', cue: 'maple' },
+  hard: { name: say('Профі Петра', 'Профи Петра', 'Pro Petra'), avatar: '🦅', cue: 'carbon' },
 };
 
 export interface BotShot {

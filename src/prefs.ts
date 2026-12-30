@@ -1,6 +1,7 @@
 // Per-browser preferences. Everything here is a convenience: the game works if storage is blocked.
 
 import { AVATARS, CUE_SKINS } from './render/themes';
+import { DEFAULT_LANG, isLang, tr, type Lang } from './core/i18n';
 import { isRecord, normalizeSettings } from './core/settings';
 import type { Profile } from './net/protocol';
 import { DEFAULT_SETTINGS, type MatchSettings } from './core/rules';
@@ -14,6 +15,7 @@ export interface Prefs {
   lastBot: string;
   lastSettings: MatchSettings;
   look: number;
+  lang: Lang;
 }
 
 const KEY = 'baize.prefs.v1';
@@ -32,6 +34,7 @@ function defaults(): Prefs {
     lastBot: 'medium',
     lastSettings: { ...DEFAULT_SETTINGS, game: 'pool8', tableTheme: 'championship' },
     look: 3,
+    lang: DEFAULT_LANG,
   };
 }
 
@@ -59,6 +62,7 @@ export function prefs(): Prefs {
         lastBot: typeof p.lastBot === 'string' && ['easy', 'medium', 'hard'].includes(p.lastBot) ? p.lastBot : d.lastBot,
         lastSettings: normalizeSettings(p.lastSettings),
         look: 3,
+        lang: isLang(p.lang) ? p.lang : d.lang,
       };
       // Earlier versions had blue, then graphite pool tables by default. The default is green now.
       if (p.look !== 3 && cache.lastSettings.game === 'pool8' && ['tournament', 'slate'].includes(cache.lastSettings.tableTheme)) cache.lastSettings.tableTheme = 'championship';
@@ -75,10 +79,10 @@ export function savePrefs(patch: Partial<Prefs>) {
 }
 
 export function displayName(): string {
-  return prefs().profile.name.trim() || 'Гость';
+  return prefs().profile.name.trim() || tr('Гість', 'Гость', 'Guest');
 }
 
 export function profileForWire(): Profile {
   const p = prefs().profile;
-  return { ...p, name: p.name.trim() || 'Гость' };
+  return { ...p, name: p.name.trim() || tr('Гість', 'Гость', 'Guest') };
 }

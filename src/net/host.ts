@@ -1,6 +1,7 @@
 // The host is authoritative: it owns the room, runs every shot through the physics engine,
 // scores it, and tells everyone what happened. The host's own UI talks to it over a loopback link.
 
+import { glue, read, say, tr } from '../core/i18n';
 import { makeWorld, simulate, type ShotParams } from '../core/physics';
 import {
   activeChair, canPlaceCue, chairCount, concede, decide, nextFrame, newMatch, resolveShot, tableFor, timeOut,
@@ -101,7 +102,7 @@ export class HostRoom {
         this.room.members = this.room.members.filter((x) => x.id !== id);
         this.clearSeat(id);
       }
-      this.broadcast({ t: 'notice', text: `${m.name} больше не за столом.` });
+      this.broadcast({ t: 'notice', text: glue(m.name, say(' більше не за столом.', ' больше не за столом.', ' has left the table.')) });
       this.pushRoom();
     }
   }
@@ -212,14 +213,14 @@ export class HostRoom {
   private hello(link: Link, clientId: string, profile: Profile) {
     const id = String(clientId).slice(0, 64);
     if ((id === this.room.hostId && !this.localHostLinks.has(link)) || id === BOT_ID) {
-      this.send(link, { t: 'notice', text: 'Это место уже занято. Откройте стол в новой вкладке.' });
+      this.send(link, { t: 'notice', text: say('Це місце вже зайняте. Відкрийте стіл у новій вкладці.', 'Это место уже занято. Откройте стол в новой вкладке.', 'This seat is taken. Open the table in a new tab.') });
       link.close();
       return;
     }
     let m = this.member(id);
     if (!m) {
       if (this.room.members.length >= MAX_MEMBERS) {
-        this.send(link, { t: 'notice', text: 'За этим столом нет мест.' });
+        this.send(link, { t: 'notice', text: say('За цим столом немає місць.', 'За этим столом нет мест.', 'This table is full.') });
         link.close();
         return;
       }
@@ -230,11 +231,11 @@ export class HostRoom {
         const free = this.room.seats.findIndex((s, i) => s === null && i < n);
         if (free !== -1) this.room.seats[free] = id;
       }
-      if (id !== this.room.hostId) this.broadcast({ t: 'notice', text: `${m.name} теперь за столом.` });
+      if (id !== this.room.hostId) this.broadcast({ t: 'notice', text: glue(m.name, say(' тепер за столом.', ' теперь за столом.', ' is at the table.')) });
     } else {
       Object.assign(m, cleanProfile(profile));
       m.connected = true;
-      if (id !== this.room.hostId) this.broadcast({ t: 'notice', text: `${m.name} снова на связи.` });
+      if (id !== this.room.hostId) this.broadcast({ t: 'notice', text: glue(m.name, say(' знову на зв’язку.', ' снова на связи.', ' is back.')) });
     }
     this.links.set(link, id);
     this.send(link, { t: 'welcome', you: id, room: this.room, match: this.match });
@@ -251,7 +252,7 @@ export class HostRoom {
   /** Seat the computer in a local room's second chair. */
   addBot(level: BotLevel) {
     this.bot = { level };
-    this.room.members.push({ id: BOT_ID, ...BOT_PROFILES[level], connected: true });
+    this.room.members.push({ id: BOT_ID, ...BOT_PROFILES[level], name: read(BOT_PROFILES[level].name), connected: true });
     this.room.seats[1] = BOT_ID;
   }
 
@@ -310,7 +311,7 @@ export class HostRoom {
     const need = chairCount(s);
     const seated = this.room.seats.slice(0, need).filter(Boolean).length;
     if (seated < need) {
-      this.broadcast({ t: 'notice', text: `Нужны все игроки: занято мест ${seated} из ${need}.` });
+      this.broadcast({ t: 'notice', text: say(`Потрібні всі гравці: зайнято місць ${seated} з ${need}.`, `Нужны все игроки: занято мест ${seated} из ${need}.`, `Everyone must be seated: ${seated} of ${need} so far.`) });
       return;
     }
     const breaker: Seat = s.mode === 'practice' ? 0 : Math.random() < 0.5 ? 0 : 1;
@@ -382,7 +383,7 @@ export class HostRoom {
 
 function cleanProfile(p: Profile): Profile {
   return {
-    name: String(p?.name ?? 'Игрок').slice(0, 20).trim() || 'Игрок',
+    name: String(p?.name ?? '').slice(0, 20).trim() || tr('Гравець', 'Игрок', 'Player'),
     avatar: String(p?.avatar ?? '🎱').slice(0, 8),
     cue: String(p?.cue ?? 'maple').slice(0, 24),
   };

@@ -2,10 +2,12 @@ import './styles.css';
 import './playroom.css';
 import { normalizeCode } from './net/protocol';
 import { createLocal, createOnline, joinRoom, type SavedTable, type Session } from './net/session';
+import { tr } from './core/i18n';
 import { prefs, profileForWire } from './prefs';
 import { GameView } from './ui/game';
 import { renderHome } from './ui/club';
 import { h } from './ui/dom';
+import { applyLang } from './ui/langs';
 import { openProfile } from './ui/profile';
 import { closeDialogs } from './ui/dialog';
 
@@ -33,6 +35,7 @@ function home(notice?: string) {
   clear();
   if (location.hash) history.replaceState(null, '', urlFor('/'));
   teardown = renderHome(app, {
+    redraw: () => home(),
     host: () => void hostTable(),
     join: (code) => go(`/t/${code}`),
     practice: () => play(createLocal(profileForWire(), { ...prefs().lastSettings, mode: 'practice', teamSize: 1 })),
@@ -54,7 +57,7 @@ function play(session: Session, code?: string) {
     reconnect: code ? () => { session.leave(); void joinTable(code); } : undefined,
   }); } catch {
     session.leave();
-    home('Не удалось запустить 3D-стол. Включите аппаратное ускорение или откройте игру в другом браузере.');
+    home(tr('Не вдалося запустити 3D-стіл. Увімкніть апаратне прискорення або відкрийте гру в іншому браузері.', 'Не удалось запустить 3D-стол. Включите аппаратное ускорение или откройте игру в другом браузере.', 'The 3D table could not start. Turn on hardware acceleration or open the game in another browser.'));
     return;
   }
   view.mount(app);
@@ -71,13 +74,13 @@ function connecting(text: string) {
   clear();
   const controller = new AbortController();
   teardown = () => controller.abort();
-  const el = h('div.connect', {}, h('div.card.panel', { role: 'status', style: 'justify-items:center;text-align:center' }, h('div.spinner'), h('h2', {}, text), h('p', {}, 'Подключаемся к столу.'), h('button.btn.btn-ghost', { type: 'button', onclick: () => go('/') }, 'На главную')));
+  const el = h('div.connect', {}, h('div.card.panel', { role: 'status', style: 'justify-items:center;text-align:center' }, h('div.spinner'), h('h2', {}, text), h('p', {}, tr('Підключаємося до столу.', 'Подключаемся к столу.', 'Connecting to the table.')), h('button.btn.btn-ghost', { type: 'button', onclick: () => go('/') }, tr('На головну', 'На главную', 'Main menu'))));
   app.append(el);
   return { id: navigation, signal: controller.signal };
 }
 
 async function hostTable(saved?: SavedTable) {
-  const attempt = connecting(saved ? 'Возвращаем ваш стол…' : 'Открываем стол…');
+  const attempt = connecting(saved ? tr('Повертаємо ваш стіл…', 'Возвращаем ваш стол…', 'Bringing your table back…') : tr('Відкриваємо стіл…', 'Открываем стол…', 'Opening a table…'));
   try {
     const settings = { ...(saved?.room.settings ?? prefs().lastSettings), mode: 'match' as const };
     const s = await createOnline(profileForWire(), settings, saved, attempt.signal);
@@ -87,12 +90,12 @@ async function hostTable(saved?: SavedTable) {
   } catch {
     if (attempt.id !== navigation) return;
     try { sessionStorage.removeItem('baize.hosting'); } catch { /* storage blocked */ }
-    home('Не удалось открыть стол. Проверьте интернет и попробуйте снова.');
+    home(tr('Не вдалося відкрити стіл. Перевірте інтернет і спробуйте знову.', 'Не удалось открыть стол. Проверьте интернет и попробуйте снова.', 'Could not open a table. Check your internet and try again.'));
   }
 }
 
 async function joinTable(code: string) {
-  const attempt = connecting(`Ищем стол ${code}…`);
+  const attempt = connecting(tr(`Шукаємо стіл ${code}…`, `Ищем стол ${code}…`, `Looking for table ${code}…`));
   try {
     const s = await joinRoom(code, profileForWire(), attempt.signal);
     if (attempt.id !== navigation) { s.leave(); return; }
@@ -100,8 +103,8 @@ async function joinTable(code: string) {
   } catch (e) {
     if (attempt.id !== navigation) return;
     const msg = (e as Error).message === 'not-found'
-      ? `Стол с кодом ${code} не найден. Проверьте код или попросите друга прислать ссылку ещё раз.`
-      : `Не удалось подключиться к столу ${code}. Проверьте интернет и попробуйте снова.`;
+      ? tr(`Стіл із кодом ${code} не знайдено. Перевірте код або попросіть друга надіслати посилання ще раз.`, `Стол с кодом ${code} не найден. Проверьте код или попросите друга прислать ссылку ещё раз.`, `No table with the code ${code}. Check the code or ask your friend to send the link again.`)
+      : tr(`Не вдалося підключитися до столу ${code}. Перевірте інтернет і спробуйте знову.`, `Не удалось подключиться к столу ${code}. Проверьте интернет и попробуйте снова.`, `Could not connect to table ${code}. Check your internet and try again.`);
     home(msg);
   }
 }
@@ -110,7 +113,7 @@ function askName(then: () => void) {
   const path = location.hash.slice(1);
   home();
   history.replaceState(null, '', urlFor(path));
-  openProfile({ requireName: true, title: 'Присаживайтесь', done: then, onCancel: () => go('/') });
+  openProfile({ requireName: true, title: tr('Сідайте до столу', 'Присаживайтесь', 'Take a seat'), relang: () => askName(then), done: then, onCancel: () => go('/') });
 }
 
 function route() {
@@ -127,5 +130,6 @@ function route() {
   void joinTable(code);
 }
 
+applyLang();
 window.addEventListener('popstate', route);
 route();
