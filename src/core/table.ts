@@ -1,10 +1,11 @@
 // Table geometry for a full-size snooker table or a 9-foot pool table. All units are millimetres.
 // Origin is the top-left corner of the playing surface; the baulk (or head) end is on the left.
 
-/** Snooker balls by colour; every pool ball is 'pool' and carries its number on `Ball.n`. */
+/** Snooker balls by colour; every pool or pyramid ball is 'pool' and carries its number on `Ball.n`. */
 export type BallKind = 'cue' | 'red' | 'yellow' | 'green' | 'brown' | 'blue' | 'pink' | 'black' | 'pool';
 
-export type Game = 'snooker' | 'pool8';
+export type Game = 'snooker' | 'pool8' | 'pyramid';
+export const GAMES: readonly Game[] = ['pool8', 'pyramid', 'snooker'];
 
 export type SnookerColour = 'yellow' | 'green' | 'brown' | 'blue' | 'pink' | 'black';
 
@@ -27,6 +28,11 @@ export const D_RADIUS = 292;
 export const POOL_LENGTH = 1981;
 export const POOL_WIDTH = 991;
 export const POOL_BALL_RADIUS = 28.575;
+
+/** Pyramid on a 9-foot bed rather than a 12-foot one, so its 68 mm balls stay big on a phone. */
+export const PYRAMID_LENGTH = 2540;
+export const PYRAMID_WIDTH = 1270;
+export const PYRAMID_BALL_RADIUS = 34;
 
 /** From the cushion nose to the outer edge of the table, and the part of it that is cushion. */
 export const RAIL = 109;
@@ -79,15 +85,17 @@ export interface TableGeometry {
 }
 
 export function buildTable(tuning: TableTuning = DEFAULT_TUNING, game: Game = 'snooker'): TableGeometry {
-  const pool = game === 'pool8';
-  const L = pool ? POOL_LENGTH : TABLE_LENGTH, W = pool ? POOL_WIDTH : TABLE_WIDTH;
-  const baseR = pool ? POOL_BALL_RADIUS : BASE_BALL_RADIUS;
+  // `corner`: from the corner to where each cushion ends, so the mouth is corner * sqrt(2) wide.
+  // `middle`: half the middle mouth. Pool is generous. Pyramid leaves a ball 11 mm to spare in the
+  // corners and 20 mm in the middle; a tournament table leaves about 5 and 15.
+  const { L, W, baseR, corner, middle } = {
+    snooker: { L: TABLE_LENGTH, W: TABLE_WIDTH, baseR: BASE_BALL_RADIUS, corner: 64, middle: 48 },
+    pool8: { L: POOL_LENGTH, W: POOL_WIDTH, baseR: POOL_BALL_RADIUS, corner: 76, middle: 59 },
+    pyramid: { L: PYRAMID_LENGTH, W: PYRAMID_WIDTH, baseR: PYRAMID_BALL_RADIUS, corner: 79 / Math.SQRT2, middle: 44 },
+  }[game];
   const R = baseR * tuning.ballScale;
-  // Distance from the corner where each cushion ends. Mouth width = c * sqrt(2).
-  // Pool pockets are far more generous than snooker's.
-  const c = (pool ? 76 : 64) * tuning.pocketScale;
-  // Half the middle pocket mouth.
-  const m = (pool ? 59 : 48) * tuning.pocketScale;
+  const c = corner * tuning.pocketScale;
+  const m = middle * tuning.pocketScale;
   const jaw = 2.6 * baseR;
   const s2 = Math.SQRT1_2;
 
@@ -125,7 +133,7 @@ export function buildTable(tuning: TableTuning = DEFAULT_TUNING, game: Game = 's
     });
   }
   // Middle pockets sit wholly inside the rail; their jaws narrow from the mouth down to the hole.
-  const mr = Math.min(m * 0.79, (RAIL - RIM) / 2), mb = mr;
+  const mr = Math.min(m * (game === 'pyramid' ? 0.92 : 0.79), (RAIL - RIM) / 2), mb = mr;
   for (const [y, sy] of [[0, -1], [W, 1]] as const) {
     const flare = -(m - mr - 2) / CUSHION;
     const n = Math.sqrt(flare * flare + 1);
@@ -138,7 +146,7 @@ export function buildTable(tuning: TableTuning = DEFAULT_TUNING, game: Game = 's
   }
 
   const cy = W / 2;
-  if (pool) {
+  if (game !== 'snooker') {
     const head = L / 4;
     const foot = { x: (L * 3) / 4, y: cy };
     return {

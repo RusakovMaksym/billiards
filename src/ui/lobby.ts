@@ -1,9 +1,10 @@
 // The lobby sits over the live table, so the host sees cloth and party rules change behind it.
 
 import QRCode from 'qrcode';
+import { GAMES } from '../core/table';
 import { chairCount, type MatchSettings, type Mutators, type Seat } from '../core/rules';
 import type { Session } from '../net/session';
-import { raceTo, read, say, tr, type Text } from '../core/i18n';
+import { gameName, raceTo, read, say, tr, type Text } from '../core/i18n';
 import { profileForWire, savePrefs } from '../prefs';
 import { TABLE_THEMES } from '../render/themes';
 import { chipGroup, copyText, h, toast } from './dom';
@@ -43,7 +44,9 @@ export function buildLobby(session: Session, hooks: { leave(): void; preview(s: 
     .then((d) => { qrImg.src = d; })
     .catch(() => qr.remove());
 
-  const shareText = tr(`Приєднуйся! ${s.game === 'pool8' ? 'Граємо в пул' : 'Граємо в снукер'}:`, `Присоединяйся! ${s.game === 'pool8' ? 'Играем в пул' : 'Играем в снукер'}:`, `Join me for ${s.game === 'pool8' ? 'a game of pool' : 'a game of snooker'}:`);
+  const shareText = s.game === 'pool8' ? tr('Приєднуйся! Граємо в пул:', 'Присоединяйся! Играем в пул:', 'Join me for a game of pool:')
+    : s.game === 'pyramid' ? tr('Приєднуйся! Граємо в піраміду:', 'Присоединяйся! Играем в пирамиду:', 'Join me for a game of pyramid:')
+      : tr('Приєднуйся! Граємо в снукер:', 'Присоединяйся! Играем в снукер:', 'Join me for a game of snooker:');
   const invite = h('section.invite', { 'aria-label': tr('Запрошення', 'Приглашение', 'Invitation') },
     h('div', { style: 'display:grid; gap:10px; min-width:0' },
       h('div', {}, h('div.label', {}, tr('Код столу', 'Код стола', 'Table code')), h('div.code', {}, room.code)),
@@ -119,17 +122,17 @@ export function buildLobby(session: Session, hooks: { leave(): void; preview(s: 
     ),
     tabs,
     h('div.lobby-content', { role: 'tabpanel', id: `lobby-${hooks.tab}-panel`, 'aria-labelledby': `lobby-${hooks.tab}-tab` }, hooks.tab === 'players' ? players : settings),
-    h('div.lobby-foot', {}, h('span', {}, `${s.game === 'pool8' ? tr('Пул-вісімка', 'Пул-восьмёрка', '8-ball pool') : tr('Снукер', 'Снукер', 'Snooker')} / ${s.teamSize === 2 ? tr('2 на 2', '2 на 2', '2 v 2') : tr('1 на 1', '1 на 1', '1 v 1')} / ${raceTo(s.bestOf)}`), startBtn),
+    h('div.lobby-foot', {}, h('span', {}, `${gameName(s.game)} / ${s.teamSize === 2 ? tr('2 на 2', '2 на 2', '2 v 2') : tr('1 на 1', '1 на 1', '1 v 1')} / ${raceTo(s.bestOf)}`), startBtn),
   );
 }
 
 let moreOpen = false;
 
-/** The rules form. The few that matter come first; everything else waits under "Ещё". */
-export function matchSettings(s: MatchSettings, update: (patch: Partial<MatchSettings>) => void, ro = false): HTMLElement {
-  const pool = s.game === 'pool8';
+/** The rules form. The few that matter come first; everything else waits under "Ещё". The front door picks the game itself. */
+export function matchSettings(s: MatchSettings, update: (patch: Partial<MatchSettings>) => void, ro = false, pickGame = true): HTMLElement {
   const wheel = h('input', { type: 'checkbox', role: 'switch', 'aria-label': tr('Колесо наведення', 'Колесо наводки', 'Aiming wheel'), checked: s.fineAim, disabled: ro, onchange: (e: Event) => update({ fineAim: (e.target as HTMLInputElement).checked }) });
   return h('section.settings', {},
+    pickGame ? option(tr('Гра', 'Игра', 'Game'), chipGroup(GAMES.map((g) => ({ value: g, label: gameName(g) })), s.game, (v) => update({ game: v }), ro)) : null,
     option(tr('Перемог у матчі', 'Побед в матче', 'Wins needed'), chipGroup([1, 3, 5, 7].map((k) => ({ value: k, label: String((k + 1) / 2) })), s.bestOf, (v) => update({ bestOf: v }), ro)),
     option(tr('Час на удар', 'Время на удар', 'Shot clock'), chipGroup([0, 20, 30, 60].map((k) => ({ value: k, label: k ? tr(`${k} с`, `${k} с`, `${k} s`) : tr('Без меж', 'Любое', 'Off') })), s.shotClock, (v) => update({ shotClock: v }), ro)),
     option(tr('Лінія прицілу', 'Линия прицела', 'Aiming line'), chipGroup([
@@ -139,13 +142,10 @@ export function matchSettings(s: MatchSettings, update: (patch: Partial<MatchSet
     option(tr('Сукно', 'Сукно', 'Cloth'), swatches(s.tableTheme, (id) => update({ tableTheme: id }), ro)),
     h('details.more', { open: moreOpen, ontoggle: (e: Event) => { moreOpen = (e.currentTarget as HTMLDetailsElement).open; } },
       h('summary', {}, tr('Ще', 'Ещё', 'More'), icon('chevron', 16)),
-      option(tr('Гра', 'Игра', 'Game'), chipGroup([
-        { value: 'pool8', label: tr('Пул-вісімка', 'Пул-восьмёрка', '8-ball pool') }, { value: 'snooker', label: tr('Снукер', 'Снукер', 'Snooker') },
-      ] as const, s.game ?? 'pool8', (v) => update({ game: v }), ro)),
       option(tr('Гравці', 'Игроки', 'Players'), chipGroup([
         { value: 1, label: tr('1 на 1', '1 на 1', '1 v 1') }, { value: 2, label: tr('2 на 2', '2 на 2', '2 v 2') },
       ], s.teamSize ?? 1, (v) => update({ teamSize: v }), ro)),
-      ...(pool ? [] : [
+      ...(s.game !== 'snooker' ? [] : [
         option(tr('Червоні кулі', 'Красные шары', 'Reds'), chipGroup([15, 10, 6, 3].map((k) => ({ value: k, label: String(k) })), s.reds, (v) => update({ reds: v }), ro)),
         switchRow(tr('Вільна куля', 'Свободный шар', 'Free ball'), tr('Якщо після фолу суперника прямий удар закрито, грати можна будь-яку кулю.', 'Если после фола соперника прямой удар закрыт, играть можно любой шар.', 'If you are snookered after a foul, you may play any ball.'), s.freeBall, (v) => update({ freeBall: v }), ro),
         switchRow(tr('Повторний удар', 'Повторный удар', 'Play again'), tr('Після фолу можна змусити порушника бити знову.', 'После фола можно заставить нарушителя бить снова.', 'After a foul you can make the offender shoot again.'), s.playAgain, (v) => update({ playAgain: v }), ro),

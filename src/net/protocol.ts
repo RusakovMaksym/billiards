@@ -32,6 +32,8 @@ export interface AimState {
   pull: number;
   spinX: number; spinY: number;
   cueX?: number; cueY?: number;
+  /** Id of the ball about to be struck. */
+  ball?: number;
 }
 
 export type ClientMsg =
@@ -61,7 +63,7 @@ export type HostMsg =
   | { t: 'react'; from: string; name: string; emoji: string }
   | { t: 'notice'; text: Text };
 
-export const PEER_PREFIX = 'obsidian-ru-v6-';
+export const PEER_PREFIX = 'obsidian-ru-v7-';
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
 export function makeCode(): string {

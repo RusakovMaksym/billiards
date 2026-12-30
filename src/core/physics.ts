@@ -31,6 +31,8 @@ export interface ShotParams {
   spinX: number;
   /** Tip offset up the ball, -1 (screw/draw) .. 1 (top). */
   spinY: number;
+  /** Id of the ball the cue strikes; the cue ball (0) unless the game allows another. */
+  ball?: number;
 }
 
 export type SimEvent =
@@ -57,10 +59,12 @@ export interface World {
   balls: Ball[];
   record: ShotRecord;
   time: number;
+  /** Id of the ball that was struck. */
+  cue: number;
 }
 
 export function makeWorld(table: TableGeometry, balls: Ball[]): World {
-  return { table, balls: balls.map((b) => ({ ...b })), record: { firstHit: null, potted: [] }, time: 0 };
+  return { table, balls: balls.map((b) => ({ ...b })), record: { firstHit: null, potted: [] }, time: 0, cue: 0 };
 }
 
 export function cueSpeed(power: number): number {
@@ -68,9 +72,10 @@ export function cueSpeed(power: number): number {
   return MAX_SPEED * p * Math.sqrt(p) + 60 * p;
 }
 
-/** Apply the cue to ball 0. */
+/** Apply the cue to the ball being struck. */
 export function strike(world: World, shot: ShotParams): void {
-  const cue = world.balls[0];
+  world.cue = shot.ball ?? 0;
+  const cue = world.balls.find((b) => b.id === world.cue)!;
   const V = cueSpeed(shot.power);
   const tip = 0.55; // max tip offset as a fraction of the radius
   const a = clamp(shot.spinX, -1, 1) * tip;
@@ -279,8 +284,8 @@ function collide(world: World, a: Ball, b: Ball, nx: number, ny: number, rel: nu
   a.vx -= jImp * nx; a.vy -= jImp * ny;
   b.vx += jImp * nx; b.vy += jImp * ny;
   if (world.record.firstHit === null) {
-    if (a.id === 0) world.record.firstHit = b.id;
-    else if (b.id === 0) world.record.firstHit = a.id;
+    if (a.id === world.cue) world.record.firstHit = b.id;
+    else if (b.id === world.cue) world.record.firstHit = a.id;
   }
   out?.push({ type: 'ball', a: a.id, b: b.id, speed: rel });
 }

@@ -4,7 +4,7 @@
 import { glue, read, say, tr } from '../core/i18n';
 import { makeWorld, simulate, type ShotParams } from '../core/physics';
 import {
-  activeChair, canPlaceCue, chairCount, concede, decide, nextFrame, newMatch, resolveShot, tableFor, timeOut,
+  activeChair, canPlaceCue, canStrike, chairCount, concede, decide, nextFrame, newMatch, resolveShot, tableFor, timeOut,
   type MatchSettings, type MatchState, type Seat,
 } from '../core/rules';
 import { BOT_ID, BOT_PROFILES, planShot, type BotLevel } from '../core/ai';
@@ -281,7 +281,7 @@ export class HostRoom {
       const plan = await planShot(this.match, bot.level);
       if (this.match !== m || !this.bot || this.botEpoch !== epoch) return;
       // Line it up where everyone can see, then play.
-      const aim = { dx: plan.params.dx, dy: plan.params.dy, spinX: plan.params.spinX, spinY: plan.params.spinY, cueX: plan.cueX, cueY: plan.cueY };
+      const aim = { dx: plan.params.dx, dy: plan.params.dy, spinX: plan.params.spinX, spinY: plan.params.spinY, cueX: plan.cueX, cueY: plan.cueY, ball: plan.params.ball };
       this.broadcast({ t: 'aim', seat: botChair, aim: { ...aim, pull: 0.1 } });
       this.scheduleBot(() => this.broadcast({ t: 'aim', seat: botChair, aim: { ...aim, pull: Math.max(0.2, plan.params.power) } }), 650);
       this.scheduleBot(() => this.shot(BOT_ID, seq, plan.params, plan.cueX, plan.cueY), 1300);
@@ -333,7 +333,7 @@ export class HostRoom {
     const m = this.match;
     if (!m || m.seq !== seq || m.frame.over || m.frame.decision) return;
     if (this.chairOf(id) !== activeChair(m)) return;
-    if (!validParams(params)) return;
+    if (!validParams(params) || !canStrike(m, params.ball ?? 0)) return;
 
     const table = tableFor(m.settings);
     const start = m.frame.balls.map((b) => ({ ...b }));

@@ -1,7 +1,7 @@
 // Three languages, side by side at the place they are used: tr('українською', 'по-русски', 'in English').
 // Text made by the host (fouls, notices) travels in all three, so everyone at a table reads their own.
 
-import type { BallKind } from './table';
+import type { BallKind, Game } from './table';
 
 export type Lang = 'uk' | 'ru' | 'en';
 export type Text = Record<Lang, string>;
@@ -69,6 +69,9 @@ export const GROUP_NAME = {
   solid: say('суцільні', 'сплошные', 'solids'),
   stripe: say('смугасті', 'полосатые', 'stripes'),
 } as const;
+
+export const gameName = (g: Game): string =>
+  g === 'pool8' ? tr('Пул-вісімка', 'Пул-восьмёрка', '8-ball pool') : g === 'pyramid' ? tr('Піраміда', 'Пирамида', 'Pyramid') : tr('Снукер', 'Снукер', 'Snooker');
 
 /** "Best of 5" is a race to 3. */
 export const raceTo = (bestOf: number) => {

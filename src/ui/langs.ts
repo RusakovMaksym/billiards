@@ -19,7 +19,7 @@ export function langSwitch(redraw: () => void): HTMLElement {
         savePrefs({ lang: l.id });
         applyLang();
         redraw();
-        document.querySelector<HTMLElement>('body > .scrim .langs [aria-pressed="true"], #app:not([inert]) .langs [aria-pressed="true"]')?.focus();
+        document.querySelector<HTMLElement>('body > .scrim .langs [lang][aria-pressed="true"], #app:not([inert]) .langs [lang][aria-pressed="true"]')?.focus();
       },
     }, l.short)));
 }

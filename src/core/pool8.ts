@@ -89,7 +89,7 @@ export function poolLeft(f: { balls: Ball[]; pool?: PoolState }, side: Seat): nu
 }
 
 /** Put a ball back on the foot spot, or as close behind it as possible. */
-function spot(table: TableGeometry, balls: Ball[], b: Ball) {
+export function spot(table: TableGeometry, balls: Ball[], b: Ball) {
   const free = (x: number, y: number) => balls.every((o) => !o.on || o.id === b.id || (o.x - x) ** 2 + (o.y - y) ** 2 >= (2 * table.R + 0.5) ** 2);
   for (let x = table.footSpot.x; x < table.L - table.R; x += 1) {
     if (free(x, table.footSpot.y)) { Object.assign(b, { x, y: table.footSpot.y, on: true, vx: 0, vy: 0, sx: 0, sy: 0, side: 0 }); return; }
@@ -100,7 +100,7 @@ function spot(table: TableGeometry, balls: Ball[], b: Ball) {
 }
 
 /** After a scratch the cue ball comes back to a sensible default spot; the next player can move it. */
-function returnCue(table: TableGeometry, balls: Ball[]) {
+export function returnCue(table: TableGeometry, balls: Ball[]) {
   const cue = balls[0];
   Object.assign(cue, { on: true, vx: 0, vy: 0, sx: 0, sy: 0, side: 0 });
   const free = (x: number, y: number) => balls.every((o) => !o.on || o.id === 0 || (o.x - x) ** 2 + (o.y - y) ** 2 >= (2 * table.R + 0.5) ** 2);
@@ -243,7 +243,7 @@ export function resolvePool(prev: MatchState, record: ShotRecord, finalBalls: Ba
   return m;
 }
 
-function finish(m: MatchState, winner: Seat, summary: ShotSummary): MatchState {
+export function finish(m: MatchState, winner: Seat, summary: ShotSummary): MatchState {
   const f = m.frame;
   f.over = true;
   f.winner = winner;

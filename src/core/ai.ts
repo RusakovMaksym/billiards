@@ -45,7 +45,9 @@ const TUNING: Record<BotLevel, Tuning> = {
   hard: { pots: 9, powers: [0.85, 1.05, 1.3], spins: [0, -0.6, 0.55], safeties: 6, aimNoise: 0.0012, powerNoise: 0.025, position: 1 },
 };
 
-interface Candidate { params: ShotParams; cue: { x: number; y: number }; ease: number }
+/** The ball to strike and where it is (or will be placed). */
+interface Cue { x: number; y: number; id: number }
+interface Candidate { params: ShotParams; cue: Cue; ease: number }
 
 // ---------------------------------------------------------------------------------------------
 // Geometry
@@ -72,11 +74,11 @@ function pocketTarget(pk: Pocket, R: number) {
 interface PotLine { target: Ball; pocket: Pocket; gx: number; gy: number; ux: number; uy: number; cueDist: number; potDist: number; cut: number; ease: number }
 
 /** Straight pots available from (cx, cy) onto any ball for which `isTarget` holds. */
-export function potLines(table: TableGeometry, balls: Ball[], cx: number, cy: number, isTarget: (b: Ball) => boolean): PotLine[] {
+export function potLines(table: TableGeometry, balls: Ball[], cx: number, cy: number, isTarget: (b: Ball) => boolean, cueId = 0): PotLine[] {
   const R = table.R;
   const out: PotLine[] = [];
   for (const t of balls) {
-    if (!t.on || t.id === 0 || !isTarget(t)) continue;
+    if (!t.on || t.id === cueId || !isTarget(t)) continue;
     for (const pk of table.pockets) {
       const p = pocketTarget(pk, R);
       let ux = p.x - t.x, uy = p.y - t.y;
@@ -93,8 +95,8 @@ export function potLines(table: TableGeometry, balls: Ball[], cx: number, cy: nu
       if (cueDist < R) continue;
       const cut = (vx * ux + vy * uy) / cueDist;
       if (cut < 0.3) continue;
-      if (!clearPath(R, balls, cx, cy, gx, gy, [0, t.id])) continue;
-      if (!clearPath(R, balls, t.x, t.y, p.x, p.y, [0, t.id])) continue;
+      if (!clearPath(R, balls, cx, cy, gx, gy, [cueId, t.id])) continue;
+      if (!clearPath(R, balls, t.x, t.y, p.x, p.y, [cueId, t.id])) continue;
       const ease = (cut * cut * along) / (1 + (cueDist + potDist * 1.5) / 2200);
       out.push({ target: t, pocket: pk, gx, gy, ux, uy, cueDist, potDist, cut, ease });
     }
@@ -105,6 +107,9 @@ export function potLines(table: TableGeometry, balls: Ball[], cx: number, cy: nu
 /** How good is the easiest pot for whoever is at the table? 0 when nothing is on. */
 function bestEase(table: TableGeometry, m: MatchState): number {
   const f = m.frame;
+  if (!f.ballInHand && m.settings.game === 'pyramid') {
+    return Math.max(0, ...f.balls.filter((c) => c.on).map((c) => potLines(table, f.balls, c.x, c.y, (b) => b.on, c.id)[0]?.ease ?? 0));
+  }
   const cue = f.balls[0];
   if (!cue.on || f.ballInHand) return 0.6; // ball in hand is worth a fair bit
   const lines = potLines(table, f.balls, cue.x, cue.y, (b) => ballOn(m, b));
@@ -114,11 +119,18 @@ function bestEase(table: TableGeometry, m: MatchState): number {
 // ---------------------------------------------------------------------------------------------
 // Candidate shots
 
-function cuePositions(table: TableGeometry, m: MatchState): Array<{ x: number; y: number }> {
+function cuePositions(table: TableGeometry, m: MatchState): Cue[] {
   const f = m.frame;
   const c = f.balls[0];
-  if (!f.ballInHand) return [{ x: c.x, y: c.y }];
-  const out: Array<{ x: number; y: number }> = [];
+  const stay: Cue[] = [{ x: c.x, y: c.y, id: 0 }];
+  if (!f.ballInHand && m.settings.game === 'pyramid') {
+    // Any ball may strike: start with those that have the easiest pot.
+    return f.balls.filter((b) => b.on)
+      .map((b) => ({ cue: { x: b.x, y: b.y, id: b.id }, ease: potLines(table, f.balls, b.x, b.y, (o) => o.on, b.id)[0]?.ease ?? 0 }))
+      .sort((a, b) => b.ease - a.ease).map((o) => o.cue);
+  }
+  if (!f.ballInHand) return stay;
+  const out: Cue[] = [];
   const zone = f.hand ?? 'D';
   if (zone !== 'D') {
     // Pool: try a spread of spots, preferring ones with an easy pot.
@@ -126,12 +138,12 @@ function cuePositions(table: TableGeometry, m: MatchState): Array<{ x: number; y
     for (let i = 1; i <= 5; i++) {
       for (let j = 1; j <= 4; j++) {
         const x = (maxX * i) / 6, y = (table.W * j) / 5;
-        if (canPlaceCue(table, f.balls, x, y, zone)) out.push({ x, y });
+        if (canPlaceCue(table, f.balls, x, y, zone)) out.push({ x, y, id: 0 });
       }
     }
     const score = (p: { x: number; y: number }) => potLines(table, f.balls, p.x, p.y, (b) => ballOn(m, b))[0]?.ease ?? 0;
     out.sort((a, b) => score(b) - score(a));
-    return out.length ? out : [{ x: c.x, y: c.y }];
+    return out.length ? out : stay;
   }
   const { dCenter: d, dRadius: r } = table;
   // Spread points across the D: angle measured from straight back towards the baulk cushion.
@@ -140,10 +152,10 @@ function cuePositions(table: TableGeometry, m: MatchState): Array<{ x: number; y
       const a = (deg * Math.PI) / 180;
       const x = d.x - Math.cos(a) * r * k;
       const y = d.y + Math.sin(a) * r * k;
-      if (canPlaceCue(table, f.balls, x, y)) out.push({ x, y });
+      if (canPlaceCue(table, f.balls, x, y)) out.push({ x, y, id: 0 });
     }
   }
-  return out.length ? out : [{ x: c.x, y: c.y }];
+  return out.length ? out : stay;
 }
 
 function powerFor(line: PotLine): number {
@@ -151,9 +163,9 @@ function powerFor(line: PotLine): number {
   return Math.min(0.9, Math.max(0.16, travel / 4600 + 0.14));
 }
 
-function potCandidates(table: TableGeometry, m: MatchState, cue: { x: number; y: number }, t: Tuning): Candidate[] {
+function potCandidates(table: TableGeometry, m: MatchState, cue: Cue, t: Tuning): Candidate[] {
   const f = m.frame;
-  const lines = potLines(table, f.balls, cue.x, cue.y, (b) => ballOn(m, b)).slice(0, t.pots);
+  const lines = potLines(table, f.balls, cue.x, cue.y, (b) => ballOn(m, b), cue.id).slice(0, t.pots);
   const out: Candidate[] = [];
   for (const l of lines) {
     const vx = l.gx - cue.x, vy = l.gy - cue.y;
@@ -161,7 +173,7 @@ function potCandidates(table: TableGeometry, m: MatchState, cue: { x: number; y:
     const base = powerFor(l);
     for (const pm of t.powers) {
       for (const spinY of t.spins) {
-        out.push({ cue, ease: l.ease, params: { dx: vx / d, dy: vy / d, power: Math.min(1, base * pm), spinX: 0, spinY } });
+        out.push({ cue, ease: l.ease, params: { dx: vx / d, dy: vy / d, power: Math.min(1, base * pm), spinX: 0, spinY, ball: cue.id } });
       }
     }
   }
@@ -169,11 +181,11 @@ function potCandidates(table: TableGeometry, m: MatchState, cue: { x: number; y:
 }
 
 /** Thin contacts on balls on, played softly: the bones of a safety shot. */
-function safetyCandidates(table: TableGeometry, m: MatchState, cue: { x: number; y: number }, t: Tuning): Candidate[] {
+function safetyCandidates(table: TableGeometry, m: MatchState, cue: Cue, t: Tuning): Candidate[] {
   const f = m.frame;
   const R = table.R;
   const targets = f.balls
-    .filter((b) => ballOn(m, b))
+    .filter((b) => b.id !== cue.id && ballOn(m, b))
     .sort((a, b) => (a.x - cue.x) ** 2 + (a.y - cue.y) ** 2 - ((b.x - cue.x) ** 2 + (b.y - cue.y) ** 2))
     .slice(0, t.safeties);
   const out: Candidate[] = [];
@@ -187,7 +199,7 @@ function safetyCandidates(table: TableGeometry, m: MatchState, cue: { x: number;
       const ay = b.y + py * side * R * 1.7 - cue.y;
       const al = Math.sqrt(ax * ax + ay * ay);
       for (const power of [0.2, 0.32, 0.5]) {
-        out.push({ cue, ease: 0, params: { dx: ax / al, dy: ay / al, power, spinX: 0, spinY: 0 } });
+        out.push({ cue, ease: 0, params: { dx: ax / al, dy: ay / al, power, spinX: 0, spinY: 0, ball: cue.id } });
       }
     }
   }
@@ -195,11 +207,11 @@ function safetyCandidates(table: TableGeometry, m: MatchState, cue: { x: number;
 }
 
 /** Last resort when snookered: try the whole compass. */
-function escapeCandidates(cue: { x: number; y: number }): Candidate[] {
+function escapeCandidates(cue: Cue): Candidate[] {
   const out: Candidate[] = [];
   for (let i = 0; i < 36; i++) {
     const a = (i / 36) * Math.PI * 2;
-    for (const power of [0.35, 0.6]) out.push({ cue, ease: 0, params: { dx: Math.cos(a), dy: Math.sin(a), power, spinX: 0, spinY: 0 } });
+    for (const power of [0.35, 0.6]) out.push({ cue, ease: 0, params: { dx: Math.cos(a), dy: Math.sin(a), power, spinX: 0, spinY: 0, ball: cue.id } });
   }
   return out;
 }
@@ -209,7 +221,7 @@ function escapeCandidates(cue: { x: number; y: number }): Candidate[] {
 
 function evaluate(table: TableGeometry, m: MatchState, c: Candidate, me: Seat, t: Tuning): number {
   const balls = m.frame.balls.map((b) => ({ ...b }));
-  balls[0].x = c.cue.x; balls[0].y = c.cue.y; balls[0].on = true;
+  Object.assign(balls[c.cue.id], { x: c.cue.x, y: c.cue.y, on: true });
   const world = makeWorld(table, balls);
   const rec = simulate(world, c.params, 40);
   const next = resolveShot(m, rec, world.balls, { random: () => 0.5 });
@@ -241,8 +253,8 @@ export async function planShot(m: MatchState, level: BotLevel): Promise<BotShot>
   const table = tableFor(m.settings);
   const me = m.frame.turn;
 
-  // Pool break: smash the apex from behind the head string.
-  if (m.settings.game === 'pool8' && !m.frame.pool?.broken) {
+  // Pool or pyramid break: smash the apex from behind the head string.
+  if (m.settings.game !== 'snooker' && !(m.frame.pool ?? m.frame.pyramid)?.broken) {
     const x = table.baulkX * 0.8, y = table.W / 2 + (Math.random() - 0.5) * table.W * 0.3;
     const dx = table.footSpot.x - x, dy = table.footSpot.y - y;
     const a = Math.atan2(dy, dx) + gauss() * t.aimNoise;
@@ -273,7 +285,7 @@ export async function planShot(m: MatchState, level: BotLevel): Promise<BotShot>
     const reds = m.frame.balls.filter((b) => b.on && b.kind === 'red');
     const candidates: Candidate[] = [];
     for (const side of [-1, 1]) {
-      const cue = { x: table.baulkX - table.dRadius * .25, y: table.dCenter.y + side * table.dRadius * .7 };
+      const cue = { x: table.baulkX - table.dRadius * .25, y: table.dCenter.y + side * table.dRadius * .7, id: 0 };
       if (!canPlaceCue(table, m.frame.balls, cue.x, cue.y)) continue;
       const edge = [...reds].sort((a, b) => side * (b.y - a.y))[0];
       if (!edge) continue;

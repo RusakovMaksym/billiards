@@ -18,13 +18,13 @@ export interface AimPrediction {
   fullness: number;
 }
 
-export function predictAim(table: TableGeometry, balls: Ball[], fromX: number, fromY: number, dx: number, dy: number): AimPrediction {
+export function predictAim(table: TableGeometry, balls: Ball[], fromX: number, fromY: number, dx: number, dy: number, cueId = 0): AimPrediction {
   const R = table.R;
   let best = Infinity;
   let res: AimPrediction = { kind: 'none', gx: fromX + dx * 4000, gy: fromY + dy * 4000, ballId: null, ox: 0, oy: 0, cx: dx, cy: dy, fullness: 0 };
 
   for (const b of balls) {
-    if (!b.on || b.id === 0) continue;
+    if (!b.on || b.id === cueId) continue;
     const t = sweepPoint(fromX - b.x, fromY - b.y, dx, dy, 2 * R);
     if (t === null || t >= best) continue;
     best = t;
@@ -65,9 +65,10 @@ export function predictAim(table: TableGeometry, balls: Ball[], fromX: number, f
  */
 export function cueDeflection(table: TableGeometry, balls: Ball[], p: AimPrediction, shot: ShotParams, reach: number): { x: number; y: number } | null {
   if (p.kind === 'none') return null;
-  const w = makeWorld(table, balls.filter((b) => b.id === 0 || b.id === p.ballId));
+  const cueId = shot.ball ?? 0;
+  const w = makeWorld(table, balls.filter((b) => b.id === cueId || b.id === p.ballId));
   strike(w, shot);
-  const cue = w.balls[0];
+  const cue = w.balls.find((b) => b.id === cueId)!;
   const out: SimEvent[] = [];
   let x = 0, y = 0, touched = false;
   for (let i = 0; i < 4000 && cue.on && (cue.vx || cue.vy); i++) {

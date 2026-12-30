@@ -47,6 +47,8 @@ export interface Frame {
   cue: CueDraw | null;
   guide: { mode: AimGuide; from: { x: number; y: number }; dx: number; dy: number; pred: AimPrediction; /** Ball that must not be hit first. */ wrong: number | null } | null;
   placing: { valid: boolean; zone: HandZone } | null;
+  /** Pyramid: ring the ball the player has chosen to strike. */
+  chosen?: { x: number; y: number } | null;
   labels: boolean;
   /** Orientation matrix per ball id. */
   orient: (id: number) => number[];
@@ -558,8 +560,8 @@ export class Renderer3D {
       g.add(rim, lip);
     }
 
-    // Pool tables carry diamond sights inlaid in the rails.
-    if (t.game === 'pool8') {
+    // Pool and pyramid tables carry diamond sights inlaid in the rails.
+    if (t.game !== 'snooker') {
       const pearl = new THREE.MeshBasicMaterial({ color: 0xf6f1e4, toneMapped: false });
       const dot = new THREE.CircleGeometry(0.0125, 4).rotateX(-Math.PI / 2).scale(1, 1, 0.5);
       const mid = (RAIL + CUSHION) / 2;
@@ -621,7 +623,7 @@ export class Renderer3D {
     if (this.placeRing) { this.guideGroup.remove(this.placeRing); disposeTree(this.placeRing); }
     const t = this.table;
     const shape = new THREE.Shape();
-    if (t.game === 'pool8') {
+    if (t.game !== 'snooker') {
       // The kitchen: everything behind the head string.
       const x0 = -t.L / 2 * M, x1 = (t.baulkX - t.L / 2) * M, y0 = -t.W / 2 * M, y1 = t.W / 2 * M;
       // Stop short of the two corner pockets, so the tint does not hang over the holes.
@@ -658,11 +660,12 @@ export class Renderer3D {
 
   private materialFor(b: Ball, labels: boolean): THREE.MeshPhysicalMaterial {
     const kind = b.kind;
-    const key = kind === 'pool' ? `pool:${b.n}` : `${kind}:${labels && kind !== 'cue' ? 1 : 0}`;
+    const ivory = this.table.game === 'pyramid';
+    const key = ivory ? `ivory:${b.n ?? 0}` : kind === 'pool' ? `pool:${b.n}` : `${kind}:${labels && kind !== 'cue' ? 1 : 0}`;
     let m = this.materials.get(key);
     if (!m) {
       const c = BALL_COLORS[kind === 'pool' ? 'black' : kind];
-      const map = kind === 'pool' ? poolBallTexture(b.n ?? 1) : kind === 'cue' ? cueBallTexture() : labels ? labelTexture(c.base, c.label, c.ink) : null;
+      const map = ivory ? pyramidBallTexture(b.n ?? 0) : kind === 'pool' ? poolBallTexture(b.n ?? 1) : kind === 'cue' ? cueBallTexture() : labels ? labelTexture(c.base, c.label, c.ink) : null;
       m = new THREE.MeshPhysicalMaterial({
         color: map ? 0xffffff : new THREE.Color(c.base),
         map,
@@ -890,6 +893,12 @@ export class Renderer3D {
       (this.placeRing.material as THREE.MeshBasicMaterial).color.set(ok ? 0xffffff : 0xff6655);
       const c = f.balls[0];
       this.placeRing.position.copy(this.v(c.x, c.y, 0.0015));
+    }
+
+    if (f.chosen && !f.placing) {
+      (this.placeRing.material as THREE.MeshBasicMaterial).color.set(0xffd35a);
+      this.placeRing.visible = true;
+      this.placeRing.position.copy(this.v(f.chosen.x, f.chosen.y, 0.0015));
     }
 
     if (!this.warm && f.balls.length) this.warmUp(f);
@@ -1122,7 +1131,7 @@ function clothTexture(t: TableGeometry, th: TableTheme): THREE.CanvasTexture {
     ctx.strokeStyle = th.lines;
     ctx.fillStyle = th.lines;
     ctx.lineWidth = 2.2 * s * 1.2;
-    if (t.game === 'pool8') {
+    if (t.game !== 'snooker') {
       // Head and foot spots, and a faint head string.
       for (const p of [t.footSpot, { x: t.baulkX, y: t.W / 2 }]) {
         ctx.beginPath();
@@ -1279,6 +1288,30 @@ function poolBallTexture(n: number): THREE.CanvasTexture {
       ctx.textBaseline = 'middle';
       ctx.fillText(String(n), u, 262);
       if (n === 6 || n === 9) ctx.fillRect(u - 18, 300, 36, 6);
+    }
+  });
+}
+
+/** A pyramid ball: ivory with its number engraved, or the plain burgundy cue ball (0). */
+function pyramidBallTexture(n: number): THREE.CanvasTexture {
+  return canvasTex(1024, 512, (ctx) => {
+    ctx.fillStyle = n ? '#f3ead6' : '#8f1d2c';
+    ctx.fillRect(0, 0, 1024, 512);
+    if (!n) {
+      // Two pale dots, so its spin can be seen.
+      ctx.fillStyle = '#f3ead6';
+      for (const u of [256, 768]) { ctx.beginPath(); ctx.arc(u, 256, 22, 0, Math.PI * 2); ctx.fill(); }
+      return;
+    }
+    ctx.fillStyle = ctx.strokeStyle = '#3a2a1e';
+    ctx.lineWidth = 5;
+    ctx.font = `700 ${n > 9 ? 78 : 92}px Inter, Arial, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const u of [256, 768]) {
+      ctx.beginPath(); ctx.arc(u, 256, 74, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillText(String(n), u, 262);
+      if (n === 6 || n === 9) ctx.fillRect(u - 20, 304, 40, 6);
     }
   });
 }

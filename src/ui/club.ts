@@ -61,8 +61,20 @@ export function renderHome(root: HTMLElement, actions: HomeActions, notice?: str
     actions.passAndPlay({ name: tr('Гравець 2', 'Игрок 2', 'Player 2'), avatar: other[Math.floor(Math.random() * other.length)] });
   };
 
+  const games = h('div.langs.games', { role: 'group', 'aria-label': tr('Гра', 'Игра', 'Game') });
+  const paintGames = () => games.replaceChildren(...([['pool8', tr('Пул', 'Пул', 'Pool')], ['pyramid', tr('Піраміда', 'Пирамида', 'Pyramid')], ['snooker', tr('Снукер', 'Снукер', 'Snooker')]] as const).map(([game, label]) =>
+    h('button', {
+      type: 'button', 'aria-pressed': String(prefs().lastSettings.game === game),
+      onclick: () => {
+        savePrefs({ lastSettings: { ...prefs().lastSettings, game } });
+        paintGames();
+        games.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+      },
+    }, label)));
+  paintGames();
+
   const site = h('div.home', {}, h('main.home-card', {},
-    h('div.home-top', {}, h('h1', {}, tr('Більярд', 'Бильярд', 'Billiards')), langSwitch(actions.redraw)),
+    h('div.home-top', {}, h('h1.sr-only', {}, tr('Більярд', 'Бильярд', 'Billiards')), games, langSwitch(actions.redraw)),
     h('div.home-row', {}, avatar, name, h('button.btn', { type: 'button', onclick: openSettings }, icon('sliders', 18), tr('Налаштування', 'Настройки', 'Settings'))),
     h('button.btn.btn-gold.btn-lg.btn-block', { type: 'button', onclick: () => online(actions.host) }, tr('Створити стіл', 'Создать стол', 'Create a table')),
     h('form.home-row', { onsubmit: join }, code, h('button.btn', { type: 'submit' }, tr('Увійти', 'Войти', 'Join'))),
@@ -92,7 +104,7 @@ function openSettings() {
   const paint = () => {
     // Redrawn after every choice; keep the keyboard where it was.
     const at = [...box.querySelectorAll('button, input, summary')].indexOf(document.activeElement!);
-    box.replaceChildren(matchSettings(prefs().lastSettings, (patch: Partial<MatchSettings>) => { savePrefs({ lastSettings: { ...prefs().lastSettings, ...patch } }); paint(); }));
+    box.replaceChildren(matchSettings(prefs().lastSettings, (patch: Partial<MatchSettings>) => { savePrefs({ lastSettings: { ...prefs().lastSettings, ...patch } }); paint(); }, false, false));
     if (at >= 0) (box.querySelectorAll('button, input, summary')[at] as HTMLElement | undefined)?.focus({ preventScroll: true });
   };
   paint();

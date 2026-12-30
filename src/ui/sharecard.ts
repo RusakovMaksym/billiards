@@ -3,7 +3,7 @@
 
 import type { MatchState } from '../core/rules';
 import type { Member } from '../net/protocol';
-import { raceTo, tr } from '../core/i18n';
+import { gameName, raceTo, tr } from '../core/i18n';
 
 /** Wherever this copy is hosted, without the table code. */
 export const siteUrl = () => location.origin + location.pathname;
@@ -33,7 +33,7 @@ export async function makeShareCard(match: MatchState, players: [Member | undefi
   ctx.font = '600 28px Inter, sans-serif';
   ctx.textAlign = 'right';
   const fmt = raceTo(match.settings.bestOf);
-  ctx.fillText(match.settings.game === 'pool8' ? tr(`${fmt}, пул-вісімка`, `${fmt}, пул-восьмёрка`, `${fmt}, 8-ball pool`) : tr(`${fmt}, червоних: ${match.settings.reds}`, `${fmt}, красных: ${match.settings.reds}`, `${fmt}, reds: ${match.settings.reds}`), 1140, 108);
+  ctx.fillText(match.settings.game !== 'snooker' ? `${fmt}, ${gameName(match.settings.game).toLowerCase()}` : tr(`${fmt}, червоних: ${match.settings.reds}`, `${fmt}, красных: ${match.settings.reds}`, `${fmt}, reds: ${match.settings.reds}`), 1140, 108);
 
   const winner = match.winner ?? 0;
   const names = players.map((p, i) => p?.name ?? tr(`Гравець ${i + 1}`, `Игрок ${i + 1}`, `Player ${i + 1}`));
@@ -59,7 +59,7 @@ export async function makeShareCard(match: MatchState, players: [Member | undefi
   const hbSeat = match.stats[0].highBreak >= match.stats[1].highBreak ? 0 : 1;
   ctx.fillStyle = '#efe6d2';
   ctx.font = '500 30px Inter, sans-serif';
-  ctx.fillText(match.settings.game === 'pool8' ? tr(`Перемога у вісімці: ${names[winner]}`, `Победа в восьмёрке: ${names[winner]}`, `8-ball winner: ${names[winner]}`) : tr(`Перемога: ${names[winner]}. Найкраща серія ${hb}: ${names[hbSeat]}`, `Победа: ${names[winner]}. Лучшая серия ${hb}: ${names[hbSeat]}`, `Winner: ${names[winner]}. Best break ${hb}: ${names[hbSeat]}`), 600, 535);
+  ctx.fillText(match.settings.game !== 'snooker' ? tr(`Перемога: ${names[winner]}`, `Победа: ${names[winner]}`, `Winner: ${names[winner]}`) : tr(`Перемога: ${names[winner]}. Найкраща серія ${hb}: ${names[hbSeat]}`, `Победа: ${names[winner]}. Лучшая серия ${hb}: ${names[hbSeat]}`, `Winner: ${names[winner]}. Best break ${hb}: ${names[hbSeat]}`), 600, 535);
   ctx.fillStyle = '#c9a55c';
   ctx.font = '600 26px Inter, sans-serif';
   ctx.fillText(tr(`${siteUrl().replace(/^https?:\/\//, '')}  ·  автор гри: github.com/AtharvaLakhe`, `${siteUrl().replace(/^https?:\/\//, '')}  ·  автор игры: github.com/AtharvaLakhe`, `${siteUrl().replace(/^https?:\/\//, '')}  ·  game by github.com/AtharvaLakhe`), 600, 580);
@@ -71,7 +71,7 @@ export async function shareResult(match: MatchState, players: [Member | undefine
   const blob = await makeShareCard(match, players);
   if (!blob) return;
   const file = new File([blob], 'obsidian-result.png', { type: 'image/png' });
-  const text = `${match.settings.game === 'pool8' ? tr('Пул-вісімка', 'Пул-восьмёрка', '8-ball pool') : tr('Снукер', 'Снукер', 'Snooker')}: ${players[0]?.name ?? 'P1'} ${match.frames[0]}-${match.frames[1]} ${players[1]?.name ?? 'P2'}. ${tr('Зіграти з друзями', 'Сыграть с друзьями', 'Play with friends')}: ${siteUrl()}`;
+  const text = `${gameName(match.settings.game)}: ${players[0]?.name ?? 'P1'} ${match.frames[0]}-${match.frames[1]} ${players[1]?.name ?? 'P2'}. ${tr('Зіграти з друзями', 'Сыграть с друзьями', 'Play with friends')}: ${siteUrl()}`;
   const nav = navigator as Navigator & { canShare?: (d: unknown) => boolean };
   if (nav.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file], text, title: 'Obsidian' }); return; } catch { /* cancelled */ }

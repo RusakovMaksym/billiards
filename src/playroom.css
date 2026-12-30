@@ -267,3 +267,10 @@
 .langs { display: inline-flex; justify-self: start; gap: 2px; padding: 2px; border: 1px solid #3a4b6d; border-radius: 10px; }
 .langs button { min-width: 44px; min-height: 36px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--text-3); font: 500 13px/1 var(--body, inherit); cursor: pointer; }
 .langs button[aria-pressed='true'] { background: #2b3d63; color: #fff; }
+.games button { padding: 0 14px; font-size: 14px; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 480px) {
+  .home-top { gap: 6px; }
+  .home-top .langs { min-width: 0; gap: 0; }
+  .home-top .langs button { min-width: 0; padding: 0 6px; font-size: 12.5px; letter-spacing: -.2px; }
+}

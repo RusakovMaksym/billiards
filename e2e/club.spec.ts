@@ -143,7 +143,8 @@ for (const [width, height] of [[844, 390], [667, 375], [375, 667], [1440, 900]])
   test(`the whole menu fits a ${width}x${height} screen without scrolling`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await expect(page.getByRole('button', { name: 'Создать стол', exact: true })).toBeVisible();
-    expect(await page.locator('.home').evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+    // Styles catch up one frame after a resize.
+    await expect.poll(() => page.locator('.home').evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
   });
 }
 
@@ -151,10 +152,11 @@ test('rules picked on the front page carry into the game', async ({ page }) => {
   test.setTimeout(60_000);
   await page.getByRole('button', { name: 'Настройки', exact: true }).click();
   await page.getByRole('switch', { name: 'Колесо наводки' }).uncheck();
-  await page.getByText('Ещё', { exact: true }).click();
+  await page.getByRole('button', { name: 'Короткая', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Короткая', exact: true })).toBeFocused();
+  await page.getByRole('button', { name: 'Закрыть', exact: true }).click();
   await page.getByRole('button', { name: 'Снукер', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Снукер', exact: true })).toBeFocused();
-  await page.getByRole('button', { name: 'Закрыть', exact: true }).click();
   await page.getByRole('button', { name: 'Тренировка', exact: true }).click();
   await expect(page.locator('canvas.table')).toHaveAttribute('aria-label', 'Стол для снукера');
   await expect(page.locator('.wheel')).toBeHidden();
@@ -317,4 +319,40 @@ test('a guest opening a link can pick a language before giving a name', async ({
   await expect(card.getByRole('textbox')).toHaveValue('Sam');
   await expect(page).toHaveURL(/#\/t\/ABC234$/);
   await page.close();
+});
+
+test('pyramid is picked in the menu, and a tap chooses the ball to strike', async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.getByRole('button', { name: 'Пирамида', exact: true }).click();
+  await page.getByRole('button', { name: 'На одном телефоне', exact: true }).click();
+  await expect(page.locator('canvas.table')).toHaveAttribute('aria-label', 'Стол для пирамиды');
+  // A table that is already open, reached directly.
+  await page.evaluate(async () => {
+    const { createLocal } = await import('/src/net/session.ts');
+    const { GameView } = await import('/src/ui/game.ts');
+    const { DEFAULT_SETTINGS } = await import('/src/core/rules.ts');
+    const session = createLocal({ name: 'Alex', avatar: '🦉', cue: 'maple' }, { ...DEFAULT_SETTINGS, game: 'pyramid', mode: 'practice' });
+    const view = new GameView(session, { leave() {} });
+    document.querySelector('#app')!.replaceChildren();
+    view.mount(document.querySelector('#app')!);
+    (window as any).view = view;
+  });
+  await page.waitForFunction(() => (window as any).view.canShoot());
+  await page.evaluate(() => {
+    const host = (window as any).view.session.host, m = structuredClone(host.match);
+    m.frame.pyramid.broken = true; m.frame.ballInHand = false; m.seq++;
+    host.setMatch(m);
+  });
+  await page.waitForFunction(() => (window as any).view.match.frame.pyramid.broken && (window as any).view.canShoot());
+  const at = await page.evaluate(() => {
+    const v = (window as any).view, b = v.match.frame.balls[11], p = v.renderer.toScreen(b.x, b.y), c = v.canvas.getBoundingClientRect();
+    return { x: p.x + c.left, y: p.y + c.top };
+  });
+  await page.mouse.click(at.x, at.y);
+  expect(await page.evaluate(() => (window as any).view.striker)).toBe(11);
+  // Dragging still only turns the cue.
+  const before = await page.evaluate(() => (window as any).view.dy);
+  await page.mouse.move(at.x - 200, at.y); await page.mouse.down(); await page.mouse.move(at.x - 190, at.y + 60, { steps: 6 }); await page.mouse.up();
+  expect(await page.evaluate(() => [(window as any).view.striker, (window as any).view.dy !== undefined])).toEqual([11, true]);
+  expect(await page.evaluate(() => (window as any).view.dy)).not.toBe(before);
 });

@@ -4,6 +4,7 @@
 import { buildTable, BALL_VALUE, COLOR_ORDER, DEFAULT_TUNING, inZone, type BallKind, type Game, type HandZone, type SnookerColour, type TableGeometry, type TableTuning } from './table';
 import type { Ball, ShotRecord } from './physics';
 import { poolBallOn, poolOnLabel, rackPool, resolvePool, type PoolState } from './pool8';
+import { newPyramid, pyramidOnLabel, pyramidTimeOut, resolvePyramid, type PyramidState } from './pyramid';
 import { balls as ballCount, BALL_NAME, cap, capText, glue, list, points as pointCount, read, say, tr, type Text } from './i18n';
 
 export type Seat = 0 | 1;
@@ -18,7 +19,7 @@ export interface Mutators {
 }
 
 export interface MatchSettings {
-  /** Snooker or 8-ball pool. */
+  /** Snooker, 8-ball pool or free pyramid. */
   game: Game;
   mode: 'match' | 'practice';
   /** 1 = singles, 2 = doubles (two players a side, alternating visits). */
@@ -101,6 +102,8 @@ export interface FrameState {
   hand?: HandZone;
   /** 8-ball only: groups and whether the break has been played. */
   pool?: PoolState;
+  /** Pyramid only: who has potted what. */
+  pyramid?: PyramidState;
 }
 
 export interface PlayerStats {
@@ -134,7 +137,7 @@ export const isColor = (k: BallKind) => COLORS.has(k);
 // Setup
 
 export function rack(settings: MatchSettings, table: TableGeometry = tableFor(settings)): Ball[] {
-  if (settings.game === 'pool8') return rackPool(table);
+  if (settings.game !== 'snooker') return rackPool(table);
   const R = table.R;
   const balls: Ball[] = [];
   const add = (kind: BallKind, x: number, y: number) =>
@@ -166,8 +169,9 @@ export function newFrame(settings: MatchSettings, breaker: Seat): FrameState {
     turn: breaker,
     phase: 'reds',
     ballInHand: true,
-    hand: settings.game === 'pool8' ? 'kitchen' : 'D',
+    hand: settings.game === 'snooker' ? 'D' : 'kitchen',
     pool: settings.game === 'pool8' ? { groups: [null, null], broken: false } : undefined,
+    pyramid: settings.game === 'pyramid' ? newPyramid() : undefined,
     currentBreak: 0,
     freeBall: false,
     decision: null,
@@ -279,16 +283,25 @@ export function canPlaceCue(table: TableGeometry, balls: Ball[], x: number, y: n
   return inZone(table, zone, x, y) && isFree(table, balls, x, y, 0);
 }
 
-/** Is `b` a legal ball to hit first for whoever is at the table? Works for both games. */
+/** Is `b` a legal ball to hit first for whoever is at the table? Works for every game. */
 export function ballOn(m: { settings: MatchSettings; frame: FrameState }, b: Ball): boolean {
-  if (b.id === 0 || !b.on) return false;
+  if (!b.on) return false;
+  if (m.settings.game === 'pyramid') return true;
+  if (b.id === 0) return false;
   if (m.settings.game === 'pool8') return poolBallOn(m.frame, b, m.frame.turn);
   return m.frame.freeBall || isBallOn(m.frame, b.kind);
 }
 
+/** May the player at the table strike ball `id`? Only pyramid allows more than the cue ball. */
+export function canStrike(m: MatchState, id: unknown): boolean {
+  if (typeof id !== 'number') return false;
+  if (m.settings.game === 'pyramid' && m.frame.pyramid?.broken) return !!m.frame.balls[id]?.on;
+  return id === 0;
+}
+
 /** What the player at the table is on, in words. */
 export function onLabel(m: { settings: MatchSettings; frame: FrameState }): string {
-  return m.settings.game === 'pool8' ? poolOnLabel(m.frame) : ballOnLabel(m.frame);
+  return m.settings.game === 'pool8' ? poolOnLabel(m.frame) : m.settings.game === 'pyramid' ? pyramidOnLabel(m.frame) : ballOnLabel(m.frame);
 }
 
 /** Put a colour back on its spot following the official order of fallbacks. */
@@ -374,6 +387,7 @@ export function cloneMatch(m: MatchState): MatchState {
  */
 export function resolveShot(prev: MatchState, record: ShotRecord, finalBalls: Ball[], opts: ResolveOptions = {}): MatchState {
   if (prev.settings.game === 'pool8') return resolvePool(prev, record, finalBalls, tableFor(prev.settings), opts);
+  if (prev.settings.game === 'pyramid') return resolvePyramid(prev, record, finalBalls, tableFor(prev.settings));
   const m = cloneMatch(prev);
   const f = m.frame;
   const table = tableFor(m.settings);
@@ -638,6 +652,7 @@ export function concede(prev: MatchState, seat: Seat): MatchState {
 
 /** Shot clock ran out: a foul worth the ball on, minimum four. */
 export function timeOut(prev: MatchState): MatchState {
+  if (prev.settings.game === 'pyramid') return pyramidTimeOut(prev, tableFor(prev.settings));
   if (prev.settings.game === 'pool8') {
     const m = cloneMatch(prev);
     const f = m.frame;

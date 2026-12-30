@@ -1,4 +1,5 @@
 import { DEFAULT_SETTINGS, type MatchSettings } from './rules';
+import { GAMES } from './table';
 import { TABLE_THEMES } from '../render/themes';
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -12,7 +13,7 @@ export function normalizeSettings(value: unknown, fallback: MatchSettings = DEFA
   const flag = (v: unknown, otherwise: boolean) => typeof v === 'boolean' ? v : otherwise;
   const mutators = isRecord(s.mutators) ? s.mutators : {};
   return {
-    game: pick(s.game, ['snooker', 'pool8'] as const, fallback.game),
+    game: pick(s.game, GAMES, fallback.game),
     mode: pick(s.mode, ['match', 'practice'] as const, fallback.mode),
     teamSize: pick(s.teamSize, [1, 2], fallback.teamSize),
     reds: pick(s.reds, [3, 6, 10, 15], fallback.reds),
