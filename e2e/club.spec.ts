@@ -267,7 +267,7 @@ test.describe('on a phone', () => {
     });
   }
 
-  test('held upright it asks to be turned; the wheel follows the match rule', async ({ page }) => {
+  test('held upright the table still lies sideways and plays; the wheel follows the match rule', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 700 });
     await page.evaluate(async () => {
       const { createLocal } = await import('/src/net/session.ts');
@@ -279,10 +279,36 @@ test.describe('on a phone', () => {
       const view = new GameView(createLocal({ name: 'Alex', avatar: '🦉', cue: 'maple' }, settings), { leave() {} });
       document.querySelector('#app')!.replaceChildren();
       view.mount(document.querySelector('#app')!);
+      (window as any).view = view;
     });
-    await expect(page.locator('.rotate')).toBeVisible();
-    await page.setViewportSize({ width: 844, height: 390 });
-    await expect(page.locator('.rotate')).toBeHidden();
+    // An iPhone may send its resize event before it has finished turning: do not depend on it.
+    await page.evaluate(() => window.addEventListener('resize', (e) => e.stopImmediatePropagation(), { capture: true }));
+    const stretch = () => page.evaluate(() => { const c = document.querySelector<HTMLCanvasElement>('canvas.table')!; return Math.abs(c.width / c.height - c.clientWidth / c.clientHeight); });
+    const canvas = () => page.locator('canvas.table').evaluate((c) => [c.clientWidth, c.clientHeight]);
+    await page.waitForFunction(() => (window as any).view.canShoot());
+    expect(await canvas()).toEqual([700, 390]);
+
+    // A tap on the glass lands on the same spot of the turned table.
+    const angle = await page.evaluate(() => {
+      const v = (window as any).view, p = v.cuePos(), to = { x: p.x + 300, y: p.y + 250 }, s = v.renderer.toScreen(to.x, to.y);
+      return { x: window.innerWidth - s.y, y: s.x, want: Math.atan2(250, 300) };
+    });
+    await page.mouse.click(angle.x, angle.y);
+    expect(await page.evaluate(() => { const v = (window as any).view; return Math.atan2(v.dy, v.dx); })).toBeCloseTo(angle.want, 1);
+    // Pulling the cue "down" on the turned table is a swipe to the left on the glass.
+    const bar = (await page.locator('.power').boundingBox())!;
+    await page.mouse.move(bar.x + bar.width - 20, bar.y + bar.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(bar.x + bar.width - 20 - 6 - bar.width * 0.36, bar.y + bar.height / 2);
+    expect(await page.evaluate(() => (window as any).view.pull)).toBeCloseTo(0.5, 1);
+    await page.mouse.move(bar.x + bar.width - 20, bar.y + bar.height / 2);
+    await page.mouse.up();
+
+    for (const [width, height] of [[844, 390], [390, 700], [844, 390]]) {
+      await page.setViewportSize({ width, height });
+      await expect.poll(canvas).toEqual([Math.max(width, height), 390]);
+      await expect.poll(stretch).toBeLessThan(0.01);
+    }
     await expect(page.locator('.spin').first()).toBeVisible();
     await expect(page.locator('.wheel')).toBeHidden();
   });
@@ -355,4 +381,25 @@ test('pyramid is picked in the menu, and a tap chooses the ball to strike', asyn
   await page.mouse.move(at.x - 200, at.y); await page.mouse.down(); await page.mouse.move(at.x - 190, at.y + 60, { steps: 6 }); await page.mouse.up();
   expect(await page.evaluate(() => [(window as any).view.striker, (window as any).view.dy !== undefined])).toEqual([11, true]);
   expect(await page.evaluate(() => (window as any).view.dy)).not.toBe(before);
+});
+
+test('the menu offers the way back to the last table, and still fits the screen', async ({ page }) => {
+  await page.evaluate(() => {
+    localStorage.setItem('baize.table', JSON.stringify({ code: 'ABC234', id: 'me' }));
+    localStorage.setItem('baize.table.alive', String(Date.now() - 60_000));
+  });
+  await page.reload();
+  const back = page.getByRole('button', { name: 'Вернуться за стол ABC234', exact: true });
+  await expect(back).toBeVisible();
+  for (const [width, height] of [[667, 375], [375, 667], [844, 390]]) {
+    await page.setViewportSize({ width, height });
+    await expect.poll(() => page.locator('.home').evaluate((e) => e.scrollHeight - e.clientHeight)).toBeLessThanOrEqual(0);
+  }
+  await page.getByRole('textbox', { name: 'Ваше имя' }).fill('Alex');
+  await back.click();
+  await expect(page).toHaveURL(/#\/t\/ABC234$/);
+  expect(await page.evaluate(() => sessionStorage.getItem('baize.clientId'))).toBe('me');
+  // Leaving on purpose before the table answers keeps the offer.
+  await page.getByRole('button', { name: 'На главную', exact: true }).click();
+  await expect(back).toBeVisible();
 });

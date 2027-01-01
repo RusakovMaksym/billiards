@@ -39,13 +39,13 @@ export interface OnlineHost {
 }
 
 /** Register the room code with the broker and accept friends as they arrive. */
-export function hostOnline(code: string, onLink: (l: Link) => void, timeoutMs = 15000, signal?: AbortSignal): Promise<OnlineHost> {
+export function hostOnline(code: string, onLink: (l: Link) => void, timeoutMs = 15000, signal?: AbortSignal, token?: string): Promise<OnlineHost> {
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
-    const peer = new Peer(PEER_PREFIX + code, { debug: 0 });
+    const peer = new Peer(PEER_PREFIX + code, { debug: 0, ...(token ? { token } : {}) });
     let opened = false;
     let settled = false;
-    let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+    let watch: ReturnType<typeof setInterval> | undefined;
     const finish = () => { clearTimeout(timer); signal?.removeEventListener('abort', abort); };
     const fail = (error: Error) => {
       if (settled) return;
@@ -62,17 +62,21 @@ export function hostOnline(code: string, onLink: (l: Link) => void, timeoutMs = 
       settled = true;
       opened = true;
       finish();
-      resolve({ peer, close: () => { clearTimeout(reconnectTimer); peer.destroy(); } });
+      // Without the broker existing games keep going, but nobody can join or come back. A frozen
+      // phone may also wake up with a socket that only looks alive, so register anew after a pause.
+      let last = Date.now(), waiting = 0;
+      watch = setInterval(() => {
+        const gap = Date.now() - last;
+        last = Date.now();
+        if (peer.destroyed) return;
+        waiting = peer.open ? 0 : waiting + 1;
+        if (!peer.disconnected && (gap > 5000 || waiting > 6)) { waiting = 0; peer.disconnect(); }
+        if (peer.disconnected) peer.reconnect();
+      }, 1500);
+      resolve({ peer, close: () => { clearInterval(watch); peer.destroy(); } });
     });
     peer.on('connection', (conn) => {
       conn.on('open', () => onLink(wrap(conn)));
-    });
-    peer.on('disconnected', () => {
-      // Lost the broker; existing games keep going, but new friends can't join until we reconnect.
-      if (!peer.destroyed && opened) {
-        clearTimeout(reconnectTimer);
-        reconnectTimer = setTimeout(() => !peer.destroyed && peer.reconnect(), 1500);
-      }
     });
     peer.on('error', (err: Error & { type?: string }) => {
       if (!opened) fail(err);

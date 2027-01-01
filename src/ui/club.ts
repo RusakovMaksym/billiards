@@ -20,6 +20,9 @@ export interface HomeActions {
   redraw(): void;
   host(): void;
   join(code: string): void;
+  /** Code of the table this device was at, if it can be returned to. */
+  back: string | null;
+  rejoin(code: string): void;
   practice(): void;
   bot(level: BotLevel): void;
   passAndPlay(second: { name: string; avatar: string }): void;
@@ -76,7 +79,11 @@ export function renderHome(root: HTMLElement, actions: HomeActions, notice?: str
   const site = h('div.home', {}, h('main.home-card', {},
     h('div.home-top', {}, h('h1.sr-only', {}, tr('Більярд', 'Бильярд', 'Billiards')), games, langSwitch(actions.redraw)),
     h('div.home-row', {}, avatar, name, h('button.btn', { type: 'button', onclick: openSettings }, icon('sliders', 18), tr('Налаштування', 'Настройки', 'Settings'))),
-    h('button.btn.btn-gold.btn-lg.btn-block', { type: 'button', onclick: () => online(actions.host) }, tr('Створити стіл', 'Создать стол', 'Create a table')),
+    actions.back
+      ? h('div.home-row.home-back', {},
+        h('button.btn.btn-gold', { type: 'button', onclick: () => online(() => actions.rejoin(actions.back!)) }, tr(`Повернутися за стіл ${actions.back}`, `Вернуться за стол ${actions.back}`, `Back to table ${actions.back}`)),
+        h('button.btn', { type: 'button', onclick: () => online(actions.host) }, tr('Новий стіл', 'Новый стол', 'New table')))
+      : h('button.btn.btn-gold.btn-lg.btn-block', { type: 'button', onclick: () => online(actions.host) }, tr('Створити стіл', 'Создать стол', 'Create a table')),
     h('form.home-row', { onsubmit: join }, code, h('button.btn', { type: 'submit' }, tr('Увійти', 'Войти', 'Join'))),
     error,
     h('div.home-modes', {},

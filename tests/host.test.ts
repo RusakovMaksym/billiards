@@ -101,3 +101,72 @@ describe('host input validation', () => {
     expect(host.room.settings).toEqual(DEFAULT_SETTINGS);
   });
 });
+
+describe('friends who drop out', () => {
+  async function table() {
+    const t = await setup('online');
+    const join = async () => {
+      const [a, b] = loopbackPair();
+      t.host.addLink(a);
+      b.send({ t: 'hello', clientId: 'guest', profile });
+      await flush();
+      return b;
+    };
+    return { ...t, join };
+  }
+
+  it('keeps the chair in the lobby for a lost phone, but not for someone who left', async () => {
+    const { host, join } = await table();
+    let guest = await join();
+    guest.close();
+    expect(host.room.seats[1]).toBe('guest');
+    await (async () => { host.start(); })();
+    expect(host.room.status).toBe('lobby');
+    guest = await join();
+    expect(host.room.members.find((m) => m.id === 'guest')?.connected).toBe(true);
+    guest.send({ t: 'bye' });
+    await flush();
+    expect(host.room.seats[1]).toBeNull();
+  });
+
+  it('notices a frozen phone by its silence and frees the chair in the end', async () => {
+    vi.useFakeTimers();
+    const { host, join } = await table();
+    await join();
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(host.room.members.find((m) => m.id === 'guest')?.connected).toBe(false);
+    await vi.advanceTimersByTimeAsync(302_000);
+    expect(host.room.seats[1]).toBeNull();
+  });
+
+  it('stops the shot clock while the player on turn is away', async () => {
+    vi.useFakeTimers();
+    const { host, join } = await table();
+    host.room.settings = { ...host.room.settings, shotClock: 30 };
+    vi.spyOn(Math, 'random').mockReturnValue(0.9);
+    const guest = await join();
+    host.start();
+    expect(host.match!.frame.turn).toBe(1);
+    guest.close();
+    const seq = host.match!.seq;
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(host.match!.seq).toBe(seq);
+    const back = await join();
+    const beat = setInterval(() => back.send({ t: 'ping' }), 3000);
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(host.match!.seq).toBe(seq);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(host.match!.seq).not.toBe(seq);
+    clearInterval(beat);
+  });
+
+  it('closing the table says only that', async () => {
+    const { host, join } = await table();
+    const guest = await join();
+    const heard: HostMsg[] = [];
+    guest.onMessage = (m) => heard.push(m as HostMsg);
+    host.destroy();
+    await flush();
+    expect(heard).toEqual([{ t: 'closed' }]);
+  });
+});

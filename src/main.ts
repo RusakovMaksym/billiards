@@ -2,12 +2,14 @@ import './styles.css';
 import './playroom.css';
 import { normalizeCode } from './net/protocol';
 import { createLocal, createOnline, joinRoom, type SavedTable, type Session } from './net/session';
+import { forget, lastTable, recall, remember, stillHere } from './net/seat';
 import { tr } from './core/i18n';
 import { prefs, profileForWire } from './prefs';
 import { GameView } from './ui/game';
 import { renderHome } from './ui/club';
 import { h } from './ui/dom';
 import { applyLang } from './ui/langs';
+import { keepAwake } from './ui/awake';
 import { openProfile } from './ui/profile';
 import { closeDialogs } from './ui/dialog';
 
@@ -38,6 +40,8 @@ function home(notice?: string) {
     redraw: () => home(),
     host: () => void hostTable(),
     join: (code) => go(`/t/${code}`),
+    back: lastTable(),
+    rejoin: (code) => { recall(code, true); go(`/t/${code}`); },
     practice: () => play(createLocal(profileForWire(), { ...prefs().lastSettings, mode: 'practice', teamSize: 1 })),
     bot: (level) => play(createLocal(profileForWire(), { ...prefs().lastSettings, mode: 'match', teamSize: 1 }, undefined, level)),
     passAndPlay: (second) => play(createLocal(profileForWire(), { ...prefs().lastSettings, mode: 'match', teamSize: 1 }, { ...second, cue: 'ebony' })),
@@ -47,26 +51,29 @@ function home(notice?: string) {
 function play(session: Session, code?: string) {
   clear();
   let view: GameView;
+  let keep = false;
   try { view = new GameView(session, {
     leave: () => {
-      if (session.isHost) {
-        try { sessionStorage.removeItem('baize.hosting'); } catch { /* storage blocked */ }
-      }
       go('/');
     },
-    reconnect: code ? () => { session.leave(); void joinTable(code); } : undefined,
+    reconnect: code ? () => { keep = true; void joinTable(code); } : undefined,
   }); } catch {
     session.leave();
     home(tr('Не вдалося запустити 3D-стіл. Увімкніть апаратне прискорення або відкрийте гру в іншому браузері.', 'Не удалось запустить 3D-стол. Включите аппаратное ускорение или откройте игру в другом браузере.', 'The 3D table could not start. Turn on hardware acceleration or open the game in another browser.'));
     return;
   }
   view.mount(app);
+  const sleep = keepAwake();
+  const online = code ?? (session.host?.room.kind === 'online' ? session.host.room.code : undefined);
+  if (code) remember(code);
+  const alive = online ? setInterval(stillHere, 1000) : undefined;
+  session.onClose(() => { if (session.over) { clearInterval(alive); forget(); } });
   teardown = () => {
+    sleep();
+    clearInterval(alive);
     view.destroy();
     session.leave();
-    if (session.isHost && session.room?.kind === 'online') {
-      try { sessionStorage.removeItem('baize.hosting'); } catch { /* storage blocked */ }
-    }
+    if (online && !keep) forget();
   };
 }
 
@@ -74,9 +81,10 @@ function connecting(text: string) {
   clear();
   const controller = new AbortController();
   teardown = () => controller.abort();
-  const el = h('div.connect', {}, h('div.card.panel', { role: 'status', style: 'justify-items:center;text-align:center' }, h('div.spinner'), h('h2', {}, text), h('p', {}, tr('Підключаємося до столу.', 'Подключаемся к столу.', 'Connecting to the table.')), h('button.btn.btn-ghost', { type: 'button', onclick: () => go('/') }, tr('На головну', 'На главную', 'Main menu'))));
+  const title = h('h2', {}, text), note = h('p', {}, tr('Підключаємося до столу.', 'Подключаемся к столу.', 'Connecting to the table.'));
+  const el = h('div.connect', {}, h('div.card.panel', { role: 'status', style: 'justify-items:center;text-align:center' }, h('div.spinner'), title, note, h('button.btn.btn-ghost', { type: 'button', onclick: () => go('/') }, tr('На головну', 'На главную', 'Main menu'))));
   app.append(el);
-  return { id: navigation, signal: controller.signal };
+  return { id: navigation, signal: controller.signal, say(head: string, body: string) { title.textContent = head; note.textContent = body; } };
 }
 
 async function hostTable(saved?: SavedTable) {
@@ -89,15 +97,26 @@ async function hostTable(saved?: SavedTable) {
     play(s);
   } catch {
     if (attempt.id !== navigation) return;
-    try { sessionStorage.removeItem('baize.hosting'); } catch { /* storage blocked */ }
     home(tr('Не вдалося відкрити стіл. Перевірте інтернет і спробуйте знову.', 'Не удалось открыть стол. Проверьте интернет и попробуйте снова.', 'Could not open a table. Check your internet and try again.'));
   }
 }
 
+const WAIT_FOR_HOST_MS = 120_000;
+
 async function joinTable(code: string) {
   const attempt = connecting(tr(`Шукаємо стіл ${code}…`, `Ищем стол ${code}…`, `Looking for table ${code}…`));
   try {
-    const s = await joinRoom(code, profileForWire(), attempt.signal);
+    // A host who has gone to send the link to a friend has a frozen page: wait for them to return.
+    let s: Session | undefined;
+    for (const until = Date.now() + WAIT_FOR_HOST_MS; !s;) {
+      try { s = await joinRoom(code, profileForWire, attempt.signal); }
+      catch (e) {
+        if (attempt.signal.aborted || Date.now() > until) throw e;
+        attempt.say(tr(`Стіл ${code} поки не відповідає`, `Стол ${code} пока не отвечает`, `Table ${code} is not answering yet`), tr('Чекаємо, поки господар столу поверне гру на екран. Якщо вводили код вручну, перевірте його.', 'Ждём, пока хозяин стола вернёт игру на экран. Если вводили код вручную, проверьте его.', 'Waiting for the host to bring the game back on screen. If you typed the code, check it.'));
+        await new Promise((r) => setTimeout(r, 2000));
+        attempt.signal.throwIfAborted();
+      }
+    }
     if (attempt.id !== navigation) { s.leave(); return; }
     play(s, code);
   } catch (e) {
@@ -120,12 +139,8 @@ function route() {
   const m = location.hash.match(/^#\/t\/([A-Za-z0-9]{6})\/?$/);
   if (!m) return home();
   const code = normalizeCode(m[1]);
-  let saved: SavedTable | null = null;
-  try {
-    const raw = sessionStorage.getItem('baize.hosting');
-    if (raw) saved = JSON.parse(raw) as SavedTable;
-  } catch { /* storage blocked */ }
-  if (saved && saved.code === code) return void hostTable(saved);
+  const saved = recall(code);
+  if (saved) return void hostTable(saved);
   if (!prefs().profile.name.trim()) return askName(() => void joinTable(code));
   void joinTable(code);
 }

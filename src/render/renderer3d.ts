@@ -174,9 +174,8 @@ export class Renderer3D {
   }
 
   resize() {
-    const rect = this.canvas.getBoundingClientRect();
-    this.w = Math.max(1, rect.width);
-    this.h = Math.max(1, rect.height);
+    this.w = Math.max(1, this.canvas.clientWidth);
+    this.h = Math.max(1, this.canvas.clientHeight);
     this.gl.setSize(this.w, this.h, false);
     this.camera.aspect = this.w / this.h;
     this.camera.updateProjectionMatrix();

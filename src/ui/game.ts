@@ -19,6 +19,8 @@ import { prefs, savePrefs } from '../prefs';
 import { MAX_PULL_MM, Renderer3D, type CueDraw, type Frame, type PotAnim } from '../render/renderer3d';
 import { BALL_COLORS, poolColor } from '../render/themes';
 import { h, toast } from './dom';
+import { remember } from '../net/seat';
+import { keepSideways, onScreen, pointIn } from './screen';
 import { icon, type IconName } from './icons';
 import { cueCanvas } from '../render/cue';
 import { buildLobby } from './lobby';
@@ -121,8 +123,9 @@ export class GameView {
 
     this.unsub.push(session.on((m) => this.onMessage(m)));
     this.unsub.push(session.onClose(() => this.lost()));
+    this.unsub.push(session.onDown(() => this.reconnecting()));
     this.bindInput();
-    window.addEventListener('resize', this.onResize);
+    this.unsub.push(onScreen(this.onResize));
     window.addEventListener('keydown', this.onKey);
   }
 
@@ -139,7 +142,7 @@ export class GameView {
     this.closeOverlay();
     cancelAnimationFrame(this.raf);
     this.unsub.forEach((u) => u());
-    window.removeEventListener('resize', this.onResize);
+    keepSideways(false);
     window.removeEventListener('keydown', this.onKey);
     if (this.commentaryTimer) clearTimeout(this.commentaryTimer);
     this.renderer.dispose();
@@ -153,6 +156,7 @@ export class GameView {
     switch (m.t) {
       case 'welcome':
       case 'room':
+        if (m.t === 'welcome' && this.overlayKind === 'lost') this.closeOverlay();
         this.onRoom();
         if (m.t === 'welcome' && m.match) this.queue.push({ msg: { t: 'match', match: m.match, clockMs: null }, receivedAt: performance.now() });
         break;
@@ -188,9 +192,7 @@ export class GameView {
   private saveHosting() {
     const s = this.session;
     if (!s.isHost || s.room?.kind !== 'online') return;
-    try {
-      sessionStorage.setItem('baize.hosting', JSON.stringify({ code: s.room.code, room: s.host!.room, match: s.host!.match }));
-    } catch { /* storage full or blocked */ }
+    remember(s.room.code, { code: s.room.code, room: s.host!.room, match: s.host!.match, token: s.token });
   }
 
   private onRoom() {
@@ -581,8 +583,8 @@ export class GameView {
   private bindInput() {
     const c = this.canvas;
     const local = (e: PointerEvent) => {
-      const r = c.getBoundingClientRect();
-      return { px: e.clientX - r.left, py: e.clientY - r.top };
+      const { x, y } = pointIn(c, e);
+      return { px: x, py: y };
     };
     c.addEventListener('pointerdown', (e) => {
       unlockAudio();
@@ -706,9 +708,10 @@ export class GameView {
   };
 
   private onResize = () => {
+    keepSideways(!this.inLobby);
     const w = this.root.clientWidth || window.innerWidth, hgt = this.root.clientHeight || window.innerHeight;
     const portrait = hgt > w * 1.05;
-    const phone = !this.inLobby && (portrait ? w <= 600 : hgt <= 520);
+    const phone = !this.inLobby && !portrait && hgt <= 520;
     this.root.classList.toggle('compact', phone);
     const short = hgt < 520;
     let pad = portrait
@@ -720,10 +723,8 @@ export class GameView {
       // The table gets the whole screen except a thin strip on top and the two control rails.
       const css = getComputedStyle(this.root);
       const inset = (side: string) => parseFloat(css.getPropertyValue(`--safe-${side}`)) || 0;
-      pad = portrait
-        ? { top: 92 + inset('top'), right: 12, bottom: 12 + inset('bottom'), left: 12 }
-        // The home indicator may float over the bottom rail; it does not need its own strip.
-        : { top: 42 + inset('top'), right: 66 + inset('right'), bottom: 8 + inset('bottom') / 3, left: 62 + inset('left') };
+      // The home indicator may float over the bottom rail; it does not need its own strip.
+      pad = { top: 42 + inset('top'), right: 66 + inset('right'), bottom: 8 + inset('bottom') / 3, left: 62 + inset('left') };
     }
     this.renderer.setPadding(pad);
     this.placeRails();
@@ -772,8 +773,7 @@ export class GameView {
     );
     this.buildRails();
     const help = h('div.table-help', {}, h('span', {}, tr('Приціл', 'Цель', 'Aim')), h('span', { 'aria-hidden': 'true' }, '·'), h('span', {}, tr('Замах', 'Замах', 'Pull')), h('span', { 'aria-hidden': 'true' }, '·'), h('span', {}, tr('Удар', 'Удар', 'Shoot')), h('button', { type: 'button', onclick: () => maybeShowHowTo(true) }, icon('help', 15), tr('Керування', 'Управление', 'Controls')));
-    this.root.append(this.topbar, h('div.scoreboard-wrap', {}, this.boardEl), this.statusEl, this.commentaryEl, this.powerRail, this.aimRail, this.menuEl, this.chatEl, this.reactEl, this.scrimEl, this.spinPad, help,
-      h('div.rotate', { role: 'status' }, icon('phone', 44), h('b', {}, tr('Поверніть телефон', 'Поверните телефон', 'Turn your phone')), h('span', {}, tr('Грати зручніше горизонтально. Якщо екран не повертається, вимкніть блокування повороту.', 'Играть удобнее горизонтально. Если экран не поворачивается, отключите блокировку поворота.', 'The game plays sideways. If the screen does not turn, switch off rotation lock.'))));
+    this.root.append(this.topbar, h('div.scoreboard-wrap', {}, this.boardEl), this.statusEl, this.commentaryEl, this.powerRail, this.aimRail, this.menuEl, this.chatEl, this.reactEl, this.scrimEl, this.spinPad, help);
     this.hudEls = [this.boardEl, this.statusEl, this.commentaryEl, this.powerRail, this.aimRail, help];
   }
 
@@ -786,9 +786,8 @@ export class GameView {
       'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': 0,
     }, h('div.heat'), h('div.ticks'), h('div.stick', {}, cueCanvas(20, 420)), h('div.pct.num'));
     const setPower = (e: PointerEvent) => {
-      const r = this.powerEl.getBoundingClientRect();
       // Charged by how far you pull, not by where you touch: a tap never strikes.
-      this.pull = Math.max(0, Math.min(1, (e.clientY - this.powerFrom - 6) / (r.height * 0.72)));
+      this.pull = Math.max(0, Math.min(1, (pointIn(this.powerEl, e).y - this.powerFrom - 6) / (this.powerEl.clientHeight * 0.72)));
       this.aimDirty = true;
       this.renderPower();
     };
@@ -796,7 +795,7 @@ export class GameView {
       unlockAudio();
       if (!this.canShoot()) return;
       this.drag = 'power-bar';
-      this.powerFrom = e.clientY;
+      this.powerFrom = pointIn(this.powerEl, e).y;
       this.powerEl.setPointerCapture(e.pointerId);
       setPower(e);
     });
@@ -816,9 +815,10 @@ export class GameView {
     this.spinPad = h('div.spin-pad', { hidden: true }, pad, h('span', {}, tr('Ведіть точку удару. Торкніться поруч, щоб закрити.', 'Ведите точку удара. Коснитесь рядом, чтобы закрыть.', 'Drag the contact point. Tap outside to close.')));
     this.spinPad.addEventListener('pointerdown', (e) => { if (e.target !== pad) this.spinPad.hidden = true; });
     const setSpin = (e: PointerEvent) => {
-      const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-      let x = ((e.clientX - r.left) / r.width) * 2 - 1;
-      let y = -(((e.clientY - r.top) / r.height) * 2 - 1);
+      const ball = e.currentTarget as HTMLElement;
+      const at = pointIn(ball, e);
+      let x = (at.x / ball.offsetWidth) * 2 - 1;
+      let y = -((at.y / ball.offsetHeight) * 2 - 1);
       const l = Math.hypot(x, y);
       if (l > 1) { x /= l; y /= l; }
       if (l < 0.14) { x = 0; y = 0; }
@@ -856,13 +856,14 @@ export class GameView {
     let lastY = 0;
     this.wheelEl.addEventListener('pointerdown', (e) => {
       if (!this.canShoot()) return;
-      lastY = e.clientY;
+      lastY = pointIn(this.wheelEl, e).y;
       this.wheelEl.setPointerCapture(e.pointerId);
     });
     this.wheelEl.addEventListener('pointermove', (e) => {
       if (!this.wheelEl.hasPointerCapture(e.pointerId) || !this.canShoot()) return;
-      const dy = e.clientY - lastY;
-      lastY = e.clientY;
+      const { y } = pointIn(this.wheelEl, e);
+      const dy = y - lastY;
+      lastY = y;
       this.rotateAim(dy * 0.0006);
       this.spinWheelVisual(dy);
     });
@@ -1142,10 +1143,20 @@ export class GameView {
     ));
   }
 
+  /** A locked phone or a switched app: the session is already knocking, so only say so. */
+  private reconnecting() {
+    this.drag = null;
+    this.pull = 0;
+    this.awaitingEcho = 0;
+    this.openOverlay('lost', this.card('link', tr('Відновлюємо зв’язок…', 'Восстанавливаем связь…', 'Reconnecting…'),
+      h('p', { role: 'status' }, tr('Ваше місце збережено. Якщо господар столу згорнув гру, вона продовжиться, щойно він повернеться.', 'Ваше место сохранено. Если хозяин стола свернул игру, она продолжится, как только он вернётся.', 'Your seat is kept. If the host has switched away, the game goes on as soon as they are back.')),
+      h('div.actions', {}, h('button.btn', { type: 'button', onclick: () => this.hooks.leave() }, tr('На головну', 'На главную', 'Main menu')))));
+  }
+
   private lost() {
-    const guest = !this.session.isHost && this.session.room?.kind === 'online';
-    this.openOverlay('lost', this.card('link', guest ? tr('Зв’язок втрачено', 'Связь потеряна', 'Connection lost') : tr('Немає зв’язку', 'Нет связи', 'No connection'),
-      h('p', {}, guest ? tr('З’єднання з господарем столу перервалося. Якщо стіл ще відкритий, поверніться й продовжте з того самого місця.', 'Соединение с хозяином стола прервалось. Если стол ещё открыт, вернитесь и продолжите с того же места.', 'The connection to the host dropped. If the table is still open, rejoin and carry on where you left off.') : tr('Цей стіл закрито.', 'Этот стол закрыт.', 'This table is closed.')),
+    const guest = !this.session.over && !this.session.isHost && this.session.room?.kind === 'online';
+    this.openOverlay('lost', this.card('link', guest ? tr('Зв’язок втрачено', 'Связь потеряна', 'Connection lost') : tr('Стіл закрито', 'Стол закрыт', 'Table closed'),
+      h('p', {}, guest ? tr('З’єднання з господарем столу перервалося. Якщо стіл ще відкритий, поверніться й продовжте з того самого місця.', 'Соединение с хозяином стола прервалось. Если стол ещё открыт, вернитесь и продолжите с того же места.', 'The connection to the host dropped. If the table is still open, rejoin and carry on where you left off.') : tr('Господар столу завершив гру.', 'Хозяин стола завершил игру.', 'The host has ended the game.')),
       h('div.actions', {},
         guest && this.hooks.reconnect ? h('button.btn.btn-gold', { type: 'button', onclick: () => this.hooks.reconnect!() }, tr('Повернутися', 'Вернуться', 'Rejoin')) : null,
         h('button.btn', { type: 'button', onclick: () => this.hooks.leave() }, tr('На головну', 'На главную', 'Main menu')),
@@ -1244,9 +1255,13 @@ export class GameView {
     const room = this.session.room;
     const chair = room?.seats.indexOf(from) ?? -1;
     const card = chair >= 0 ? this.sides[chair % 2] : null;
-    const rect = card && !this.boardEl.hidden ? card.getBoundingClientRect() : null;
-    const x = rect ? rect.left + rect.width / 2 : window.innerWidth / 2;
-    const y = rect ? rect.bottom + 40 : window.innerHeight * 0.4;
+    let x = this.root.clientWidth / 2, y = this.root.clientHeight * 0.4;
+    if (card && !this.boardEl.hidden) {
+      const r = card.getBoundingClientRect();
+      const mid = pointIn(this.root, { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 });
+      x = mid.x;
+      y = mid.y + card.offsetHeight / 2 + 40;
+    }
     const el = h('div.float-emoji', { style: `left:${x - 20 + (Math.random() * 40 - 20)}px; top:${y}px` }, emoji, h('small', {}, name));
     this.root.append(el);
     sfx.pop();

@@ -13,6 +13,13 @@ import type { Link } from './transport';
 import { isRecord, normalizeSettings } from '../core/settings';
 
 const MAX_MEMBERS = 12;
+const TICK_MS = 1000;
+/** A friend who says nothing for this long is shown as offline. */
+const SILENT_MS = 12_000;
+/** How long the lobby holds the chair of someone who dropped out, in ticks. */
+const HOLD_TICKS = 300;
+/** Long enough for a last message to leave before the connection is closed. */
+const PARTING_MS = 300;
 
 export class HostRoom {
   room: RoomState;
@@ -24,6 +31,10 @@ export class HostRoom {
   private bot: { level: BotLevel } | null = null;
   private botTimers = new Set<ReturnType<typeof setTimeout>>();
   private botEpoch = 0;
+  private heard = new Map<Link, number>();
+  private away = new Map<string, number>();
+  private lastTick = Date.now();
+  private ticker: ReturnType<typeof setInterval> | null = null;
 
   constructor(code: string, hostId: string, kind: RoomState['kind'], settings: MatchSettings) {
     this.room = {
@@ -34,10 +45,37 @@ export class HostRoom {
       status: 'lobby',
       rematchVotes: [],
     };
+    if (kind === 'online') this.ticker = setInterval(() => this.tick(), TICK_MS);
+  }
+
+  private tick() {
+    const now = Date.now();
+    const gap = now - this.lastTick;
+    this.lastTick = now;
+    if (gap > 3000) {
+      // This phone was asleep: nobody gets blamed for the silence, or for the clock.
+      for (const [l, t] of this.heard) this.heard.set(l, t + gap);
+      if (this.clockDeadline) this.restartClock();
+    }
+    for (const [l, t] of [...this.heard]) if (now - t > SILENT_MS && gap <= 3000) l.close();
+    if (this.room.status !== 'lobby') return;
+    for (const m of [...this.room.members]) {
+      if (m.connected) { this.away.delete(m.id); continue; }
+      const n = (this.away.get(m.id) ?? 0) + 1;
+      this.away.set(m.id, n);
+      if (n > HOLD_TICKS) { this.remove(m.id); this.pushRoom(); }
+    }
+  }
+
+  private remove(id: string) {
+    this.away.delete(id);
+    this.room.members = this.room.members.filter((x) => x.id !== id);
+    this.clearSeat(id);
   }
 
   addLink(link: Link, localHost = false) {
     if (localHost) this.localHostLinks.add(link);
+    else if (this.room.kind === 'online') this.heard.set(link, Date.now());
     this.links.set(link, null);
     link.onMessage = (m) => this.handle(link, m as ClientMsg);
     link.onClose = () => this.dropLink(link);
@@ -47,14 +85,27 @@ export class HostRoom {
     if (this.clockTimer) clearTimeout(this.clockTimer);
     this.clearBotTimers();
     this.bot = null;
-    for (const l of this.links.keys()) l.close();
+    if (this.ticker) clearInterval(this.ticker);
+    // Forget everyone first, so that closing one link is not announced to the others.
+    const links = [...this.links.keys()], own = new Set(this.localHostLinks);
     this.links.clear();
+    for (const l of links) {
+      if (own.has(l)) l.close();
+      else this.dismiss(l);
+    }
+    this.heard.clear();
     this.localHostLinks.clear();
   }
 
   // -------------------------------------------------------------------------------------------
 
   private send(link: Link, msg: HostMsg) { link.send(msg); }
+
+  /** Tell a friend not to come back, then hang up. */
+  private dismiss(link: Link) {
+    link.send({ t: 'closed' } satisfies HostMsg);
+    setTimeout(() => link.close(), PARTING_MS);
+  }
 
   private broadcast(msg: HostMsg, except?: Link) {
     for (const [l, id] of this.links) if (id && l !== except) l.send(msg);
@@ -89,26 +140,29 @@ export class HostRoom {
     return this.room.kind === 'local' && id === this.room.hostId;
   }
 
-  private dropLink(link: Link) {
+  private dropLink(link: Link, onPurpose = false) {
     const id = this.links.get(link);
     this.links.delete(link);
+    this.heard.delete(link);
     this.localHostLinks.delete(link);
     if (!id) return;
     const stillLinked = [...this.links.values()].includes(id);
     const m = this.member(id);
     if (m && !stillLinked) {
       m.connected = false;
-      if (this.room.status === 'lobby') {
-        this.room.members = this.room.members.filter((x) => x.id !== id);
-        this.clearSeat(id);
-      }
-      this.broadcast({ t: 'notice', text: glue(m.name, say(' більше не за столом.', ' больше не за столом.', ' has left the table.')) });
+      // A phone that locked or switched apps comes back: its chair waits.
+      if (onPurpose && this.room.status === 'lobby') this.remove(id);
+      this.broadcast({ t: 'notice', text: glue(m.name, onPurpose
+        ? say(' більше не за столом.', ' больше не за столом.', ' has left the table.')
+        : say(' не на зв’язку. Місце збережено.', ' не на связи. Место сохранено.', ' is offline. The seat is kept.')) });
       this.pushRoom();
+      if (this.match && this.clockDeadline && this.onTurn(this.match) === m) this.restartClock();
     }
   }
 
   private handle(link: Link, msg: ClientMsg) {
     if (!msg || typeof msg !== 'object') return;
+    if (this.heard.has(link)) this.heard.set(link, Date.now());
     const id = this.links.get(link);
     if (msg.t === 'hello') {
       if (id === null && typeof msg.clientId === 'string' && msg.clientId.trim()) this.hello(link, msg.clientId, msg.profile);
@@ -120,6 +174,14 @@ export class HostRoom {
     const side = this.sideOf(id);
 
     switch (msg.t) {
+      case 'ping':
+        this.send(link, { t: 'pong' });
+        break;
+      case 'bye':
+        if (isHost) break;
+        this.dropLink(link, true);
+        link.close();
+        break;
       case 'profile': {
         const m = this.member(id);
         if (m) Object.assign(m, cleanProfile(msg.profile));
@@ -214,14 +276,14 @@ export class HostRoom {
     const id = String(clientId).slice(0, 64);
     if ((id === this.room.hostId && !this.localHostLinks.has(link)) || id === BOT_ID) {
       this.send(link, { t: 'notice', text: say('Це місце вже зайняте. Відкрийте стіл у новій вкладці.', 'Это место уже занято. Откройте стол в новой вкладке.', 'This seat is taken. Open the table in a new tab.') });
-      link.close();
+      this.dismiss(link);
       return;
     }
     let m = this.member(id);
     if (!m) {
       if (this.room.members.length >= MAX_MEMBERS) {
         this.send(link, { t: 'notice', text: say('За цим столом немає місць.', 'За этим столом нет мест.', 'This table is full.') });
-        link.close();
+        this.dismiss(link);
         return;
       }
       m = { id, ...cleanProfile(profile), connected: true } as Member;
@@ -239,8 +301,11 @@ export class HostRoom {
     }
     this.links.set(link, id);
     this.send(link, { t: 'welcome', you: id, room: this.room, match: this.match });
-    if (this.match) this.send(link, { t: 'match', match: this.match, clockMs: this.clockLeft() });
     this.pushRoom();
+    if (!this.match) return;
+    // The clock stood still while this player was away.
+    if (!this.clockDeadline && this.onTurn(this.match) === m) this.restartClock();
+    else this.send(link, { t: 'match', match: this.match, clockMs: this.clockLeft() });
   }
 
   /** Local rooms: seat the host, and for pass-and-play a second player on the same device. */
@@ -314,6 +379,11 @@ export class HostRoom {
       this.broadcast({ t: 'notice', text: say(`Потрібні всі гравці: зайнято місць ${seated} з ${need}.`, `Нужны все игроки: занято мест ${seated} из ${need}.`, `Everyone must be seated: ${seated} of ${need} so far.`) });
       return;
     }
+    const missing = this.room.seats.slice(0, need).map((id) => this.member(id!)).find((m) => m && !m.connected);
+    if (missing) {
+      this.broadcast({ t: 'notice', text: glue(say('Чекаємо гравця: ', 'Ждём игрока: ', 'Waiting for '), missing.name) });
+      return;
+    }
     const breaker: Seat = s.mode === 'practice' ? 0 : Math.random() < 0.5 ? 0 : 1;
     this.room.status = 'playing';
     this.room.rematchVotes = [];
@@ -365,15 +435,33 @@ export class HostRoom {
     const m = this.match;
     const secs = m?.settings.shotClock ?? 0;
     if (!m || !secs || m.settings.mode === 'practice' || m.frame.over || m.over) return;
+    // No hurrying someone whose phone is locked; the clock starts when they are back.
+    if (this.onTurn(m)?.connected === false) return;
     const ms = secs * 1000 + extraMs;
     this.clockDeadline = Date.now() + ms;
     const seq = m.seq;
     this.clockTimer = setTimeout(() => {
+      // Long overdue means this phone slept through it.
+      if (Date.now() - this.clockDeadline > 3000) return this.restartClock();
       if (this.match && this.match.seq === seq && !this.match.frame.over) {
         const next = this.match.frame.decision ? decide(this.match, 'play') : timeOut(this.match);
         this.setMatch(next);
       }
     }, ms);
+  }
+
+  /** Whose shot or decision the table is waiting for. */
+  private onTurn(m: MatchState): Member | undefined {
+    const d = m.frame.decision;
+    const chair = d ? this.room.seats.findIndex((s, i) => !!s && i % 2 === d.seat) : activeChair(m);
+    const id = this.room.seats[chair];
+    return id ? this.member(id) : undefined;
+  }
+
+  private restartClock() {
+    if (!this.match || this.match.frame.over || this.match.over) return;
+    this.armClock();
+    this.broadcast({ t: 'match', match: this.match, clockMs: this.clockLeft() });
   }
 
   private clockLeft(): number | null {

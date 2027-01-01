@@ -50,7 +50,11 @@ export type ClientMsg =
   | { t: 'start' }
   | { t: 'nextFrame'; seq: number }
   | { t: 'rematch' }
-  | { t: 'toLobby' };
+  | { t: 'toLobby' }
+  /** Sent every few seconds: a phone that freezes the page goes silent without closing anything. */
+  | { t: 'ping' }
+  /** Leaving on purpose, as opposed to a lost connection. */
+  | { t: 'bye' };
 
 export type HostMsg =
   | { t: 'welcome'; you: string; room: RoomState; match: MatchState | null }
@@ -61,9 +65,12 @@ export type HostMsg =
   | { t: 'aim'; seat: number; aim: AimState }
   | { t: 'chat'; from: string; name: string; text: string }
   | { t: 'react'; from: string; name: string; emoji: string }
-  | { t: 'notice'; text: Text };
+  | { t: 'notice'; text: Text }
+  | { t: 'pong' }
+  /** The host closed the table or refused the seat: do not try again. */
+  | { t: 'closed' };
 
-export const PEER_PREFIX = 'obsidian-ru-v7-';
+export const PEER_PREFIX = 'obsidian-ru-v8-';
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
 export function makeCode(): string {

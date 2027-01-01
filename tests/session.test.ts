@@ -30,3 +30,40 @@ describe('session lifecycle', () => {
     expect(session.myChairs()).toEqual([0]);
   });
 });
+
+describe('a guest whose phone was asleep', () => {
+  const fakeLink = (): Link => {
+    const l: Link = { send: vi.fn(), close: vi.fn(() => l.onClose()), onMessage: () => {}, onClose: () => {} };
+    return l;
+  };
+  it('keeps knocking until the host answers, then says hello with the same seat', async () => {
+    vi.useFakeTimers();
+    const first = fakeLink(), second = fakeLink();
+    const connect = vi.fn().mockRejectedValueOnce(new Error('not-found')).mockResolvedValueOnce(second);
+    const hello = { t: 'hello' as const, clientId: 'me', profile: { name: 'A', avatar: 'x', cue: 'maple' } };
+    const s = new Session(first, null, () => {}, { connect, hello: () => hello });
+    const down = vi.fn(), gone = vi.fn();
+    s.onDown(down); s.onClose(gone);
+    await vi.advanceTimersByTimeAsync(11_000); // not a word from the host
+    expect(first.close).toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(connect).toHaveBeenCalledTimes(2);
+    expect(second.send).toHaveBeenCalledWith(hello);
+    expect(down).toHaveBeenCalledTimes(1);
+    expect(gone).not.toHaveBeenCalled();
+    s.leave();
+    expect(second.send).toHaveBeenCalledWith({ t: 'bye' });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(vi.getTimerCount()).toBe(0);
+    vi.useRealTimers();
+  });
+  it('does not come back to a table the host has closed', () => {
+    const link = fakeLink(), connect = vi.fn(), gone = vi.fn();
+    const s = new Session(link, null, () => {}, { connect, hello: () => ({ t: 'start' }) });
+    s.onClose(gone);
+    link.onMessage({ t: 'closed' });
+    expect(gone).toHaveBeenCalledTimes(1);
+    expect(connect).not.toHaveBeenCalled();
+    s.leave();
+  });
+});
